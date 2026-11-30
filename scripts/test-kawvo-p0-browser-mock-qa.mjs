@@ -51,7 +51,7 @@ async function scenario(name,opts,fn){
   if(p==='/api/v1/me/trials/online/start')return route.fulfill(respond(409,{ok:false,error:'QA: correo Trial distinto'}))
   if(p==='/api/v1/auth/logout'){if(opts.logout==='success')signedIn=false;return route.fulfill(respond(200,ok({})))}
   if(p==='/api/v1/public/kawmed-master/MEDM-ABC-DEF')return route.fulfill(respond(200,ok({sponsor_name:'QA Medical',master_code:'MEDM-ABC-DEF',status:'available'})))
-  if(p==='/api/v1/me/kawmed-master/access/MEDM-ABC-DEF')return route.fulfill(respond(200,ok({allowed:true,current_email:me})))
+  if(p==='/api/v1/me/kawmed-master/access/MEDM-ABC-DEF')return route.fulfill(respond(200,ok({allowed:opts.medicalAllowed!==false,current_email:me})))
   if(p==='/api/v1/me/kawmed-master/claim')return route.fulfill(respond(409,{ok:false,error:'QA: Medical rechazado'}))
   if(method==='GET')return route.fulfill(respond(404,{ok:false,error:'QA: not modeled'}))
   unhandled.push({method,p})
@@ -167,10 +167,10 @@ try{
   assert.equal(await page.locator('input:not([type=checkbox])').count(),0)
   assert.equal(await page.getByLabel(/Confirmo que este correo/).isChecked(),false)
  })
- await scenario('Medical Master switch refuses navigation while session remains live',{},async({page,go,button,count,waitText})=>{
+ await scenario('Medical Master switch refuses navigation while session remains live',{medicalAllowed:false},async({page,go,button,count,waitText})=>{
   await go('/claim/kawmed-master?code=MEDM-ABC-DEF')
   await waitText(email)
-  await button('Usar otro correo').click()
+  await button('Cerrar sesión y usar correo autorizado').click()
   await waitText('No pudimos verificar el cierre de sesión')
   assert.equal(new URL(page.url()).pathname,'/claim/kawmed-master')
   assert.equal(count('/api/v1/me/kawmed-master/claim'),0)
