@@ -305,6 +305,8 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
         WHERE id = ?
           AND owner_user_id IS NULL
           AND status IN ('available', 'unassigned')
+          AND NOT EXISTS(SELECT 1 FROM sponsor_artifacts sa WHERE sa.artifact_id=intap_artifacts.id)
+          AND NOT EXISTS(SELECT 1 FROM team_members tm WHERE tm.artifact_id=intap_artifacts.id)
           AND EXISTS (
             SELECT 1 FROM artifact_activation_intents i
              WHERE i.intent_hash = ?
