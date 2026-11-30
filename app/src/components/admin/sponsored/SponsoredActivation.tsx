@@ -56,6 +56,7 @@ export default function SponsoredActivation(){
         setError(json?.error||'No pudimos activar este producto.')
         return
       }
+      if(email==='intapcard@gmail.com'){clearPending();navigate('/admin/accounts',{replace:true});return}
       enterSponsoredPanel(String(json.data?.next_url||'/admin/sponsored'))
     }catch{setError('No pudimos completar la activación. Verifica el estado antes de reintentar.')}
     finally{setLoading(false)}

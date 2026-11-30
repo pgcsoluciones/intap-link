@@ -109,6 +109,14 @@ app.get('/api/v1/me/home-route',requireUser,async(c:any)=>{
   ).bind(userId).first()
 
   if(sponsored){
+    const existingLink=await c.env.DB.prepare('SELECT id,plan_id,slug FROM profiles WHERE user_id=? LIMIT 1').bind(userId).first()
+    if(existingLink){
+      const free=String((existingLink as any).plan_id||'free').toLowerCase()==='free'
+      return c.json({ok:true,data:{kind:'mixed_link_sponsored',route:'/admin/home',choices:[
+        {kind:free?'free':'paid',title:'Mi presentación Link',detail:String((existingLink as any).slug||''),route:free?'/admin/free':'/admin?account=paid'},
+        {kind:'sponsored',title:'Mi presentación patrocinada',detail:String((sponsored as any).username||''),route:'/admin/sponsored'}
+      ]}},200,{'Cache-Control':'no-store'})
+    }
     const role=String((sponsored as any).profile_role||'beneficiary')
     const sponsoredId=String((sponsored as any).id||'')
     const username=String((sponsored as any).username||'')

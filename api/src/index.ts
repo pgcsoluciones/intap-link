@@ -141,6 +141,8 @@ const enforceIntapMedicalSelection=async(c:any,next:any)=>{
 app.use('/api/v1/me/medical-profile',enforceIntapMedicalSelection)
 app.use('/api/v1/me/medical-profile/*',enforceIntapMedicalSelection)
 const enforceIntapSponsoredSelection=async(c:any,next:any)=>{
+  // New claims authenticate and verify identity in the canonical handler. They do not edit an existing account.
+  if(c.req.method==='POST'&&String(c.req.path||'')==='/api/v1/me/sponsored-profile/claim')return next()
   // Public owner controls authenticate then verify the exact public username in D1.
   if(String(c.req.path||'').endsWith('/appointments/public-context'))return next()
   const raw=parseCookie(String(c.req.header('Cookie')||''),cookieNames(c.env).session)
