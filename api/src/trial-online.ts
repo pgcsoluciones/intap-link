@@ -195,8 +195,9 @@ export function registerTrialOnlineRoutes(app:any){
     const prospectSector=str(lead?.sector||body?.sector,120)
     const conflict=await identityConflict(c.env,userId,authEmail,prospectPhone)
     if(conflict){
-      const previous=await c.env.DB.prepare('SELECT * FROM trial_profiles WHERE id=? LIMIT 1').bind(String((conflict as any).trial_id||'')).first()
-      return c.json({ok:false,error:'Esta identidad ya utilizó una prueba gratuita de KawLink.',code:'trial_already_used',data:previous?output(previous):null},409)
+      // An identity collision (including a supplied phone) is not authority to
+      // read the previous owner's private snapshot or account identifiers.
+      return c.json({ok:false,error:'Esta identidad ya utilizó una prueba gratuita de KawLink.',code:'trial_already_used'},409)
     }
 
     const id=crypto.randomUUID()

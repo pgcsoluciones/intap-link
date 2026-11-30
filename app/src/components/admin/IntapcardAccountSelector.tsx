@@ -1,7 +1,7 @@
 import {getSponsorReturn,sponsorShellUrl,sponsorSelectionUrl,isSponsorShellHost} from './sponsored/sponsor-shell-navigation'
 import {isSponsoredShellRequest,sponsoredShellUrl,sponsoredSurface,sponsoredAccountSelectionUrl} from './sponsored/sponsored-shell-gate'
 import { useEffect, useState, type FormEvent } from 'react'
-import { apiGet, apiPost, INTAP_ACTIVE_TAB_STORAGE } from '../../lib/api'
+import { API_BASE, apiGet, apiPost, INTAP_ACTIVE_TAB_STORAGE } from '../../lib/api'
 import { Link } from 'react-router-dom'
 import { parseActivationLink } from '../../lib/activation-link'
 import useKawMedShellReturn from './medical/useKawMedShellReturn'
@@ -135,6 +135,8 @@ export default function IntapcardAccountSelector(){
     try{
       const result:any=await apiPost('/auth/logout',{})
       if(!result?.ok)throw new Error(result?.error||'No se pudo cerrar la sesión.')
+      const verify=await fetch(API_BASE+'/me',{credentials:'include',cache:'no-store'})
+      if(verify.status!==401)throw Error('No pudimos verificar el cierre de sesión.')
       sessionStorage.removeItem(INTAP_ACTIVE_TAB_STORAGE)
       window.location.replace('/admin/login')
     }catch(e){setError(e instanceof Error?e.message:'No se pudo cerrar la sesión.');setSigningOut(false)}

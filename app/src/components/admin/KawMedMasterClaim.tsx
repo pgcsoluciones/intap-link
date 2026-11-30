@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { apiGet, apiPost } from '../../lib/api'
+import { API_BASE, apiGet, apiPost } from '../../lib/api'
 
 const CODE_KEY='kawvo_kawmed_master_code'
 const RESUME_KEY='kawvo_kawmed_master_resume'
@@ -74,10 +74,17 @@ export default function KawMedMasterClaim(){
   async function switchAccount(){
     if(!valid(code))return
     setLoading(true);setError('');setMessage('')
-    try{await apiPost('/auth/logout',{})}catch{/* El login retomará el Master aunque el logout remoto falle. */}
-    sessionStorage.setItem(CODE_KEY,code);localStorage.setItem(CODE_KEY,code)
-    sessionStorage.setItem(RESUME_KEY,'1');localStorage.setItem(RESUME_KEY,'1')
-    window.location.assign('/admin/login?resume=kawmed_master&med_master_code='+encodeURIComponent(code))
+    try{
+      const result:any=await apiPost('/auth/logout',{})
+      if(!result?.ok)throw Error('No pudimos cerrar la sesión.')
+      const verify=await fetch(API_BASE+'/me',{credentials:'include',cache:'no-store'})
+      if(verify.status!==401)throw Error('No pudimos verificar el cierre de sesión.')
+      sessionStorage.removeItem('kawvo_intap_active_tab_v1')
+      sessionStorage.setItem(CODE_KEY,code);localStorage.setItem(CODE_KEY,code)
+      sessionStorage.setItem(RESUME_KEY,'1');localStorage.setItem(RESUME_KEY,'1')
+      window.location.assign('/admin/login?resume=kawmed_master&med_master_code='+encodeURIComponent(code))
+    }catch(e){setError(e instanceof Error?e.message:'No pudimos cambiar de cuenta.')}
+    finally{setLoading(false)}
   }
 
   return <main className="min-h-screen bg-slate-50 px-5 py-8 font-['Inter'] text-slate-950"><section className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-[460px] flex-col justify-center">

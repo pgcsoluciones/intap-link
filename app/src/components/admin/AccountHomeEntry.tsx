@@ -8,7 +8,7 @@ export default function AccountHomeEntry(){
     let alive=true
     // Neutral launch is not permission to resume an activation.
     // Clear only activation hints, never credentials or persistent account data.
-    for(const storage of [sessionStorage,localStorage])for(const key of ['kawvo_scan_public_code','kawvo_team_join_code','kawvo_sponsored_public_code','kawvo_sponsor_master_code','kawvo_sponsored_panel_resume','intap_activation_public_code','kawvo_kawmed_claim_resume','kawvo_kawmed_master_resume'])storage.removeItem(key)
+    for(const storage of [sessionStorage,localStorage])for(const key of ['kawvo_scan_public_code','kawvo_team_join_code','kawvo_sponsored_public_code','kawvo_sponsor_master_code','kawvo_sponsored_panel_resume','intap_activation_public_code','kawvo_kawmed_claim_resume','kawvo_kawmed_master_resume','kawvo_kawmed_claim_code','kawvo_kawmed_master_code','kawvo_team_resume_url','kawlink_trial_lead_token','kawmed_demo_invite'])storage.removeItem(key)
     apiGet('/me').then(async(me:any)=>{
       if(!alive)return
       if(!me?.ok){window.location.replace('/admin/login');return}
