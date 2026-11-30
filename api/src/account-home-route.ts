@@ -25,6 +25,19 @@ async function requireUser(c:any,next:any){
   await next()
 }
 
+// Classification only. No scan-status call: Master inspection currently has side effects.
+app.get('/api/v1/me/intapcard/activation-link',requireUser,async(c:any)=>{
+  const userId=String(c.get('userId')||'')
+  if(!(await sponsoredMultiProfileAccess(c,userId)))return c.json({ok:false,error:'No autorizado.'},403)
+  const code=String(c.req.query('public_code')||'').trim().toUpperCase()
+  if(!/^[A-Z2-9]{8,24}$/.test(code))return c.json({ok:false,error:'Enlace de producto inválido.'},422)
+  const row=await c.env.DB.prepare('SELECT a.id,sa.artifact_role FROM intap_artifacts a LEFT JOIN sponsor_artifacts sa ON sa.artifact_id=a.id WHERE a.public_code=? LIMIT 1').bind(code).first()
+  if(!row)return c.json({ok:false,error:'Producto no encontrado.'},404)
+  const role=String((row as any).artifact_role||'')
+  if(role&&!['master','beneficiary'].includes(role))return c.json({ok:false,error:'Producto no reconocido.'},409)
+  return c.json({ok:true,data:{kind:role==='master'?'sponsor_master':role==='beneficiary'?'sponsored':'product'}},200,{'Cache-Control':'no-store'})
+})
+
 app.get('/api/v1/me/home-route',requireUser,async(c:any)=>{
   const userId=String(c.get('userId')||'')
 
