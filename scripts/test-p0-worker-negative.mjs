@@ -10,16 +10,16 @@ for(const path of ["app.post('/api/v1/public/artifacts/activation/inspect'","me.
 assert.ok(!read('app/src/components/admin/ArtifactActivation.tsx').includes('export function ArtifactActivationAuthenticated'))
 assert.ok(!read('app/src/components/admin/free/onboarding/FreeOnboardingProduct.tsx').includes('<input'))
 class DB {
- constructor(email='owner@example.com'){this.email=email;this.writes=[];this.queries=[]}
+ constructor(email='owner@example.com'){this.email=email;this.writes=[];this.sessionTouches=[];this.queries=[]}
  prepare(sql){
   const db=this;let args=[]
   return {bind(...a){args=a;return this},async first(){db.queries.push({sql,args})
-   if(sql.includes('FROM auth_sessions'))return {user_id:'owner'}
+   if(sql.includes('FROM auth_sessions'))return {id:'session-fixture',user_id:'owner'}
    if(sql.includes('FROM users'))return {email:db.email}
    if(sql.includes('FROM intap_artifacts a JOIN sponsor_artifacts sa'))return {id:'artifact',status:'available',owner_user_id:null,sponsor_id:'sponsor',sponsor_artifact_status:'available',artifact_role:'beneficiary',is_active:1}
    if(sql.includes('FROM artifact_activation_intents i'))return {intent_id:'intent',artifact_id:'artifact',activation_code_id:'secret',public_code:'ABCDEFGH'}
    return null
-  },async all(){return {results:[]}},async run(){db.writes.push(sql);throw Error('unexpected mutation')}}
+  },async all(){return {results:[]}},async run(){if(sql.trim()==="UPDATE auth_sessions SET last_seen_at = datetime('now') WHERE id = ?"&&args.length===1&&args[0]==='session-fixture'){db.sessionTouches.push(sql);return {success:true,meta:{changes:1}}}db.writes.push(sql);throw Error('unexpected mutation: '+sql)}}
  }
  async batch(s){this.writes.push(s);throw Error('unexpected batch')}
 }
@@ -38,11 +38,11 @@ for(const [path,body,status] of [
 ]){
  const db=new DB(),res=await call(path,body,db)
  assert.equal(res.status,status,path+': '+JSON.stringify(res.data))
- assert.equal(db.writes.length,0,path)
+ assert.deepEqual(db.writes,[],path)
 }
 for(const path of ['/api/v1/me/sponsored-profile/claim','/api/v1/me/sponsored/master-claim','/api/v1/me/trials/online/start','/api/v1/me/artifacts/scan/confirm']){
  const db=new DB(),res=await call(path,{},db,false)
  assert.equal(res.status,401,path)
  assert.equal(db.writes.length,0,path)
 }
-console.log('PASS actual bundled Worker negative routes: no session, wrong email, retired public secret inspection; no mutation')
+console.log('PASS actual bundled Worker negative routes: no session, wrong email, retired public secret inspection; no account/device/lead mutation (only exact existing session touch allowed)')
