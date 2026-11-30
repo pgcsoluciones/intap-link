@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+const read=p=>readFileSync(p,'utf8')
+const home=read('api/src/account-home-route.ts')
+assert.ok(home.includes("kind:'mixed_link_sponsored'")&&home.includes("route:'/admin/home'"))
+assert.ok(home.includes('existingLink=await c.env.DB.prepare'))
+assert.ok(home.includes("route:free?'/admin/free':'/admin?account=paid'"))
+const manifest=JSON.parse(read('app/public/manifest.webmanifest'))
+assert.equal(manifest.id,'/admin/free/home')
+assert.equal(manifest.start_url,'/admin/home?source=pwa')
+assert.ok(manifest.shortcuts.every(x=>x.url==='/admin/home?source=pwa'))
+const entry=read('app/src/components/admin/AccountHomeEntry.tsx')
+assert.ok(entry.includes("apiGet('/me')")&&entry.includes("apiGet('/me/home-route')")&&entry.includes('routes.has(route)'))
+assert.ok(read('app/src/App.tsx').includes('<Route path="/admin/home"'))
+assert.ok(read('api/src/index.ts').includes("c.req.method==='POST'&&String(c.req.path||'')==='/api/v1/me/sponsored-profile/claim'"))
+assert.ok(read('app/src/components/admin/sponsored/SponsoredActivation.tsx').includes("if(email==='intapcard@gmail.com'){clearPending();navigate('/admin/accounts'"))
+console.log('PASS neutral PWA entry and mixed Link/sponsored chooser')

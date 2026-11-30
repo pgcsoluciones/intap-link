@@ -1,6 +1,7 @@
 import app from './index'
 import { cookieNames } from './lib/cookies'
 import { sponsoredMultiProfileAccess } from './sponsored-multiprofile-access'
+import { sponsoredClaimAuthority } from './sponsored-claim-authority'
 
 const CONSENT_VERSION='sponsored-v1.1-2026-09-17'
 
@@ -40,6 +41,9 @@ app.post('/api/v1/me/sponsored-profile/claim',requireUser,async(c:any)=>{
     }
     return c.json({ok:false,error:'Este dispositivo ya está vinculado a otra cuenta.',code:'sponsored_device_already_linked'},409)
   }
+
+  const authority=await sponsoredClaimAuthority(c,userId,body,multiProfileAllowed)
+  if(!authority.ok)return c.json({ok:false,error:authority.error,code:authority.code},authority.status as 403|409|422)
 
   // Regla general: una cuenta beneficiaria = un perfil/dispositivo patrocinado.
   // La cuenta autorizada para QA y presentaciones puede mantener varios perfiles
