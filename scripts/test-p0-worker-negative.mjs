@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {default as app} from 'file:///tmp/kawvo-ai-api.mjs'
+import {pathToFileURL} from 'node:url'
+globalThis.fetch=async()=>{throw Error('NETWORK_BLOCKED_IN_P0_WORKER_NEGATIVE')}
+const {default:app}=await import(pathToFileURL(process.env.KAWVO_P0_TEST_BUNDLE||'/tmp/kawvo-ai-api.mjs').href)
 const read=p=>readFileSync(p,'utf8')
 const index=read('api/src/index.ts')
 for(const path of ["app.post('/api/v1/public/artifacts/activation/inspect'","me.post('/artifacts/activate'","me.post('/artifacts/activate-direct'"]){
@@ -62,3 +64,44 @@ for(const path of ['app/src/components/admin/KawMedClaim.tsx','app/src/component
  assert.ok(i>=0&&j>i&&source.slice(i,j).includes('verify.status!==401'),path)
 }
 console.log('PASS actual bundled Worker negative routes: no session, wrong email, retired public secret inspection; no account/device/lead mutation (only exact existing session touch allowed)')
+
+// Reach the actual claim batch with confirmed synthetic identity. Inject only
+// its outcome, then exercise the real Worker response and error boundary.
+class ClaimConflictDB extends DB {
+ constructor(message){super('owner@example.invalid');this.message=message;this.batchAttempts=0}
+ prepare(sql){
+  if(sql.includes('FROM artifact_activation_codes WHERE artifact_id=')){
+   return {bind(...args){assert.deepEqual(args,['artifact']);return this},async first(){return {id:'activation-fixture'}}}
+  }
+  return super.prepare(sql)
+ }
+ async batch(stmts){
+  this.batchAttempts++
+  assert.equal(stmts.length,4)
+  throw Error(this.message)
+ }
+}
+const claimBody={public_code:'ABCDEFGH',confirm_account:true,confirm_email:'owner@example.invalid',consent_accepted:true,consent_version:'sponsored-v1.1-2026-09-17'}
+const claimPath='/api/v1/me/sponsored-profile/claim'
+for(const [message,status,code] of [
+ ['UNIQUE constraint failed: sponsored_profiles.artifact_id',409,'sponsored_device_already_linked'],
+ ['D1_ERROR: UNIQUE constraint failed: sponsored_profiles.artifact_id: SQLITE_CONSTRAINT',409,'sponsored_device_already_linked'],
+ ['UNIQUE constraint failed: sponsored_profiles.user_id',409,'sponsored_account_already_linked'],
+ ['UNIQUE constraint failed: sponsored_profiles.artifact_id, sponsored_profiles.sponsor_id',500,undefined],
+ ['UNIQUE constraint failed: sponsored_profiles.id',500,undefined],
+ ['D1_ERROR: unrelated transport failure',500,undefined]
+]){
+ const db=new ClaimConflictDB(message)
+ const original=console.error
+ let res
+ try{console.error=()=>{};res=await call(claimPath,claimBody,db)}finally{console.error=original}
+ assert.equal(res.status,status,message)
+ assert.equal(res.data.ok,false,message)
+ assert.equal(res.data.code,code,message)
+ assert.equal(res.data.data,undefined,message)
+ assert.equal(db.batchAttempts,1,message)
+ assert.deepEqual(db.writes,[],message)
+ assert.ok(!JSON.stringify(res.data).includes('UNIQUE constraint failed'),message)
+ assert.ok(!JSON.stringify(res.data).includes('artifact-fixture'),message)
+ console.log('PASS claim batch error mapping',status,code||'generic internal error')
+}
