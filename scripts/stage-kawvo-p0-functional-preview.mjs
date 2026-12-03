@@ -124,8 +124,13 @@ try{
   const smoke=async(route,access)=>fetch(ORIGIN+route,{headers:access?{'X-Kawvo-QA-Key':p.key}:{},redirect:'error',signal:AbortSignal.timeout(30000)})
   const unauth=await smoke('/admin/home',false)
   need(unauth.status===403,'functional gate not confirmed')
-  const response=await smoke('/__qa/health',true),status=await response.json().catch(()=>null)
-  need(response.status===200&&status?.build===BUILD&&status?.mode==='functional-preview','functional Worker propagation or build mismatch')
+  let confirmed=false
+  for(let attempt=0;attempt<4;attempt++){
+   const response=await smoke('/__qa/health',true),status=await response.json().catch(()=>null)
+   if(response.status===200&&status?.build===BUILD&&status?.mode==='functional-preview'){confirmed=true;break}
+   if(attempt<3)await new Promise(resolve=>setTimeout(resolve,4000))
+  }
+  need(confirmed,'functional Worker propagation or build mismatch')
   for(const [route,k] of [['/admin/home','app'],['/l/QATESTABCA','web']]){
    const r=await smoke(route,true),html=await r.text()
    need(r.status===200&&html.includes('/__qa/'+k+'/assets/'),'functional '+k+' HTML not confirmed')
