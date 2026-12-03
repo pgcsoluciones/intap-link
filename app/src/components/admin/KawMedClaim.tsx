@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { apiGet, apiPost } from '../../lib/api'
+import { API_BASE, apiGet, apiPost } from '../../lib/api'
 
 const STORAGE_KEY='kawvo_kawmed_claim_code'
 const RESUME_KEY='kawvo_kawmed_claim_resume'
@@ -46,9 +46,18 @@ export default function KawMedClaim(){
  }
  const signIn=()=>{preserve();window.location.assign(loginFor(code))}
  const switchAccount=async()=>{
-  preserve();setBusy(true)
-  try{await apiPost('/auth/logout',{})}catch{/* El nuevo login verifica la sesión en servidor. */}
-  window.location.assign(loginFor(code))
+  if(busy)return
+  setBusy(true);setError('')
+  try{
+   const result:any=await apiPost('/auth/logout',{})
+   if(!result?.ok)throw Error('No pudimos cerrar la sesión.')
+   const verify=await fetch(API_BASE+'/me',{credentials:'include',cache:'no-store'})
+   if(verify.status!==401)throw Error('No pudimos verificar el cierre de sesión.')
+   sessionStorage.removeItem('kawvo_intap_active_tab_v1')
+   preserve()
+   window.location.assign(loginFor(code))
+  }catch(e){setError(e instanceof Error?e.message:'No pudimos cambiar de cuenta.')}
+  finally{setBusy(false)}
  }
  const continueExisting=()=>{
   window.location.assign(String(account?.next_url||'/admin/medical'))
