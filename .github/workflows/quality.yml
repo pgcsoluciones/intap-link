@@ -21,6 +21,11 @@ jobs:
       - run: node scripts/test-kawmed-web-preview-route-contract.mjs
       - run: node scripts/test-kawmed-code-accordion-contract.mjs
       - run: node scripts/test-intapcard-active-account-contract.mjs
+      - run: node scripts/test-sponsored-claim-authority.mjs
+      - run: node scripts/test-activation-link-first.mjs
+      - run: node scripts/test-p0-activation-confirmation.mjs
+      - run: node scripts/test-p0-home-entry.mjs
+      - run: node scripts/test-p0-master-inspection.mjs
       - run: node scripts/test-intapcard-multiaccount-contract.mjs
       - run: node scripts/test-intapcard-kawmed-integrated-contract.mjs
       - run: bash -n scripts/run-production-intapcard-kawmed-2026-10-25.sh
@@ -29,6 +34,7 @@ jobs:
       - run: node scripts/test-ai-profile-assistant-contract.mjs
       - run: npx esbuild api/src/preview-free-entry.ts --bundle --platform=node --format=esm --target=node20 --external:cloudflare:* --outfile=/tmp/kawvo-ai-api.mjs
       - run: node scripts/test-ai-profile-assistant-integration.mjs
+      - run: node scripts/test-p0-worker-negative.mjs
       - run: node --check scripts/promote-kawvo-g8-1-official-preview.mjs
       - run: node --check scripts/recover-kawvo-g8-1-official-preview.mjs
       - run: node scripts/test-kawvo-g8-1-social-share-header.mjs
@@ -36,6 +42,10 @@ jobs:
       - run: npm run build:preview -w web
       - run: npm run build -w app
       - run: npm run build:preview -w app
+      - run: npm run build:preview -w app && npm run build:preview -w web
+        if: startsWith(github.head_ref, 'qa/kawvo-p0-functional-')
+        env:
+          KAWVO_QA_ORIGIN: https://kawvo-p0-qa.fliaprince.workers.dev
       - run: npx tsc --noEmit -p api/tsconfig.json
       - run: npx tsc --noEmit --target ES2022 --module ESNext --moduleResolution Bundler --lib ES2022,DOM functions/_middleware.ts functions/profile-discovery.ts
       - run: python3 scripts/production_approval_guard.py
