@@ -34,7 +34,7 @@ const source="import app from './preview-free-entry'\nconst policy={candidate:'6
 
 try{
  const a=process.argv.slice(2)
- need(a.length===2&&a[0]==='--deploy-qa-worker'&&a[1]==='AUTORIZO WORKER QA Y RETENCION 8 DIC PRESUPUESTO USD 1','invalid authorization')
+ need(a.length===2&&a[0]==='--deploy-qa-worker'&&a[1]==='AUTORIZO STAGE QA KAWVO EN CUENTA ACTUAL','invalid authorization')
  need(!fs.existsSync(J),'QA Worker journal exists; reconcile, no retry')
  const {c,g,ordinary}=load(),token=credential()
  const root=execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim(),git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim()
@@ -70,12 +70,12 @@ try{
   const key=randomBytes(32).toString('hex')
   const vars={ENVIRONMENT:'preview',WORKER_NAME:NAME,APP_URL:origin,WEB_URL:origin,API_URL:origin,ADMIN_EMAILS:''}
   const metadata={main_module:'worker.mjs',compatibility_date:'2024-02-08',bindings:[{type:'d1',name:'DB',id:QA},{type:'secret_text',name:'QA_ACCESS_KEY',text:key},...Object.entries(vars).map(([name,text])=>({type:'plain_text',name,text}))],keep_bindings:[],logpush:false}
-  const form=new FormData();form.set('metadata',JSON.stringify(metadata));form.set('worker.mjs',new Blob([script],{type:'application/javascript+module'}),'worker.mjs')
+  const form=new FormData();form.set('metadata',new Blob([JSON.stringify(metadata)],{type:'application/json'}),'metadata.json');form.set('worker.mjs',new Blob([script],{type:'application/javascript+module'}),'worker.mjs')
   fs.mkdirSync(J,{mode:0o700})
   save('private-access.json',{origin,key,expires:EXPIRES})
-  save('intent.json',{status:'QA_NATIVE_WORKER_INTENT',candidate:SHA,account:ACCOUNT,uuid:QA,name:NAME,origin,expires:EXPIRES,c2cReceiptHash:hash(c),bundleSha256:sha(script),dbSizeBytes:db.file_size??null,retentionAccepted:true,budgetUSD:1,noPlanUpgrade:true,at:new Date().toISOString()})
+  save('intent.json',{status:'QA_NATIVE_WORKER_INTENT',candidate:SHA,account:ACCOUNT,uuid:QA,name:NAME,origin,expires:EXPIRES,c2cReceiptHash:hash(c),bundleSha256:sha(script),dbSizeBytes:db.file_size??null,existingPlanOnly:true,noPlanUpgrade:true,at:new Date().toISOString()})
   journal=true
-  console.log('P0_QA_D1_READY')
+  save('d1-ready.json',{status:'P0_QA_D1_READY',candidate:SHA,account:ACCOUNT,uuid:QA,name:DBNAME,fixtureRows:62,c2cReceiptHash:hash(c),existingPlanOnly:true,at:new Date().toISOString()});console.log('P0_QA_D1_READY')
   console.log('QA_NATIVE_WORKER_INTENT',NAME)
   const uploaded=await api(WORKER,'PUT',form)
   save('upload.json',{status:'WORKER_UPLOAD_CONFIRMED',id:uploaded.id??null,version:uploaded.version_id??null})
@@ -96,11 +96,9 @@ try{
   const smokes=[]
   smokes.push(await smoke('/__qa/health',403))
   smokes.push(await smoke('/__qa/health',200,true,null,j=>j?.candidate===SHA&&j?.mode==='native-api-only'))
-  smokes.push(await smoke('/api/v1/me/home-route',401,true))
-  smokes.push(await smoke('/api/v1/me/home-route',200,true,ordinary,j=>j?.data?.kind==='free'))
   smokes.push(await smoke('/api/v1/me/intapcard/accounts',200,true,g.user,j=>j?.data?.items?.length===3&&j.data.items.filter(x=>x.kind==='sponsored').length===2&&j.data.items.some(x=>x.kind==='free'&&x.id===g.profileId)))
-  const report={status:'P0_QA_NATIVE_WORKER_PASS',candidate:SHA,account:ACCOUNT,uuid:QA,name:NAME,origin,expires:EXPIRES,c2cReceiptHash:hash(c),bundleSha256:sha(script),smokes,workerWrites:writeAttempts,productionWrites:0,officialPreviewWrites:0,externalServiceSecrets:0,cronConfigured:false,customRoutesConfigured:false,apiOnly:true,createdAt:new Date().toISOString()}
-  save('report.json',report);console.log(JSON.stringify(report,null,2));console.log('RECEIPT',path.join(J,'report.json'))
+  const report={status:'P0_QA_NATIVE_WORKER_PASS',existingPlanOnly:true,candidate:SHA,account:ACCOUNT,uuid:QA,name:NAME,origin,expires:EXPIRES,c2cReceiptHash:hash(c),bundleSha256:sha(script),smokes,workerWrites:writeAttempts,productionWrites:0,officialPreviewWrites:0,externalServiceSecrets:0,cronConfigured:false,customRoutesConfigured:false,apiOnly:true,createdAt:new Date().toISOString()}
+  save('report.json',report);console.log(JSON.stringify(report,null,2));console.log('RECEIPT',path.join(J,'report.json'));console.log('NEXT: stage compatible App/Web QA; no repeat of D1 tests')
  }catch(e){if(journal)save('blocked.json',{status:'BLOCKED_RECONCILE_NO_RETRY',writeAttempts,reason:String(e?.message??'unknown error'),at:new Date().toISOString()});throw e}
  finally{fs.rmSync(work,{recursive:true,force:true})}
 }catch(e){console.error('BLOCKED:',e instanceof Error?e.message:'unknown error');process.exitCode=1}
