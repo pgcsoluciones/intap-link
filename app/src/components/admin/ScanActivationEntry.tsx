@@ -187,11 +187,11 @@ export default function ScanActivationEntry() {
   }
 
   const confirmActivation = async () => {
-    if (busy || ownershipChoice !== 'self') return
+    if (busy || ownershipChoice !== 'self' || !accountEmail) return
     setBusy(true)
     setMessage('')
 
-    const result: any = await apiPost('/me/artifacts/scan/confirm', {})
+    const result: any = await apiPost('/me/artifacts/scan/confirm', {confirm_account:true,confirm_email:accountEmail,public_code:code})
       .catch(() => ({ ok: false, error: 'No se pudo completar la activación.' }))
 
     setBusy(false)

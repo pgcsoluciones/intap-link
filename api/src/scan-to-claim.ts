@@ -1,3 +1,4 @@
+import { confirmedProduct } from './activation-confirmation'
 import app from './index'
 import { cookieNames, buildScopedCookie, isPreviewEnvironment } from './lib/cookies'
 import { isPublicCodeShape } from './artifacts'
@@ -103,6 +104,8 @@ app.post('/api/v1/public/artifacts/scan/start', async (c: any) => {
        FROM intap_artifacts a
        LEFT JOIN profiles p ON p.id = a.profile_id
       WHERE a.public_code = ?
+        AND NOT EXISTS(SELECT 1 FROM sponsor_artifacts sa WHERE sa.artifact_id=a.id)
+        AND NOT EXISTS(SELECT 1 FROM team_members tm WHERE tm.artifact_id=a.id)
       LIMIT 1`,
   ).bind(publicCode).first()
 
@@ -208,6 +211,8 @@ app.get('/api/v1/me/artifacts/scan/pending', requireScanAuth, async (c: any) => 
         AND (ac.expires_at IS NULL OR ac.expires_at > datetime('now'))
         AND a.owner_user_id IS NULL
         AND a.status IN ('available', 'unassigned')
+        AND NOT EXISTS(SELECT 1 FROM sponsor_artifacts sa WHERE sa.artifact_id=a.id)
+        AND NOT EXISTS(SELECT 1 FROM team_members tm WHERE tm.artifact_id=a.id)
       LIMIT 1`,
   ).bind(intentHash).first()
 
@@ -236,6 +241,7 @@ app.get('/api/v1/me/artifacts/scan/pending', requireScanAuth, async (c: any) => 
 
 app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) => {
   const userId = c.get('userId') as string
+  const body:any=await c.req.json().catch(()=>({}))
   const rawIntent = parseCookie(c.req.header('Cookie') || '', cookieNames(c.env).activationIntent)
   if (!rawIntent) return c.json({ ok: false, error: 'No hay una activación pendiente.' }, 404)
 
@@ -254,6 +260,8 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
         AND (ac.expires_at IS NULL OR ac.expires_at > datetime('now'))
         AND a.owner_user_id IS NULL
         AND a.status IN ('available', 'unassigned')
+        AND NOT EXISTS(SELECT 1 FROM sponsor_artifacts sa WHERE sa.artifact_id=a.id)
+        AND NOT EXISTS(SELECT 1 FROM team_members tm WHERE tm.artifact_id=a.id)
       LIMIT 1`,
   ).bind(intentHash).first()
 
@@ -261,6 +269,8 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
     return c.json({ ok: false, error: 'La activación expiró o el producto ya fue utilizado.' }, 409)
   }
 
+  const identity=await c.env.DB.prepare('SELECT email FROM users WHERE id=? LIMIT 1').bind(userId).first()
+  if(!confirmedProduct(body,(identity as any)?.email,(candidate as any).public_code))return c.json({ok:false,error:'El producto o correo confirmado ya no coincide. Vuelve a escanear y verifica tu cuenta.',code:'activation_confirmation_mismatch'},403)
   let profile = await c.env.DB.prepare(
     `SELECT id, slug FROM profiles WHERE user_id = ? LIMIT 1`,
   ).bind(userId).first()
@@ -295,6 +305,8 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
         WHERE id = ?
           AND owner_user_id IS NULL
           AND status IN ('available', 'unassigned')
+          AND NOT EXISTS(SELECT 1 FROM sponsor_artifacts sa WHERE sa.artifact_id=intap_artifacts.id)
+          AND NOT EXISTS(SELECT 1 FROM team_members tm WHERE tm.artifact_id=intap_artifacts.id)
           AND EXISTS (
             SELECT 1 FROM artifact_activation_intents i
              WHERE i.intent_hash = ?
