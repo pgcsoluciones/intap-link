@@ -13,7 +13,8 @@ for(const name of ['', '  TU NOMBRE O NEGOCIO  ', 'Tu nombre o negocio.', 'Tu no
 for(const pack of Object.values(FREE_PROFILE_STARTER_CONTENT))assert.deepEqual(sponsoredMissingFields({...row,specialization:pack.role,what_we_do:pack.bio}).map(x=>x.code),['qué hacemos'])
 assert.deepEqual(sponsoredMissingFields({...row,profile_role:'sponsor_owner',specialization:'',what_we_do:''}),[])
 assert.deepEqual(sponsoredMissingFields({...row,business_name:'',what_we_do:'',phone:''}).map(x=>x.module),['identity','identity','contact'])
-assert.deepEqual(sponsoredMissingFields({...row,phone:'',avatar_url:'',hero_url:''}).map(x=>x.code),['contact'])
+assert.deepEqual(sponsoredMissingFields({...row,phone:'',avatar_url:'',hero_url:''}).map(x=>x.code),['contacto'])
+assert.deepEqual(sponsoredMissingFields({...row,avatar_url:'',hero_url:''}),[])
 const {default:app}=await import(pathToFileURL(process.env.KAWVO_P0_TEST_BUNDLE||'/tmp/kawvo-ai-api.mjs').href)
 class DB{
  constructor(profile,changes=1){this.profile=profile;this.changes=changes;this.writes=[]}
