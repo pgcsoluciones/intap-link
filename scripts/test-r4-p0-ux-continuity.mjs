@@ -21,4 +21,6 @@ assert.ok(api.includes('kawvo_sponsored_oauth_code')&&api.includes("sponsoredCod
 const dash=read('app/src/components/admin/sponsored/SponsoredDashboard.tsx')
 assert.ok(dash.includes('shellEnabled&&hasUsername&&')&&dash.includes("shellNavigate('profile',target)")&&dash.includes('Completar datos ahora'))
 assert.ok(read('app/src/components/admin/free/KawvoFreeShellPreview.tsx').includes('go(pendingModule)'))
+assert.ok(read('app/src/components/admin/AuthCallback.tsx').includes("sponsoredContinuationLogin(searchParams.get('sponsored_code'))"))
+assert.ok(read('app/src/components/admin/free/onboarding/FreeOnboardingWelcome.tsx').includes("font-['Inter',sans-serif]"))
 console.log('PASS R4 P0 UX continuation and publication routing')

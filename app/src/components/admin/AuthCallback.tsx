@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { API_BASE, apiGet } from '../../lib/api'
-import {sponsoredContinuationPath} from '../../lib/sponsored-activation-continuation'
+import {sponsoredContinuationPath,sponsoredContinuationLogin} from '../../lib/sponsored-activation-continuation'
 
 const SCAN_PUBLIC_CODE_KEY = 'kawvo_scan_public_code'
 const TEAM_CODE_KEY = 'kawvo_team_join_code'
@@ -146,7 +146,7 @@ export default function AuthCallback() {
               <p className="text-[11px] font-black uppercase tracking-[0.22em] text-rose-500">KAWVO LINK</p>
               <h1 className="mt-3 text-xl font-black">No pudimos abrir este enlace</h1>
               <p className="mt-2 text-sm leading-6 text-slate-500">{error}</p>
-              <a href={searchParams.get('flow')==='trial'?'/trial/login'+(searchParams.get('lead_token')?'?lead_token='+encodeURIComponent(searchParams.get('lead_token')||''):''):'/admin/login'} className="mt-5 inline-flex rounded-2xl bg-slate-950 px-5 py-3 text-sm font-extrabold text-white">Solicitar nuevo acceso</a>
+              <a href={searchParams.get('flow')==='trial'?'/trial/login'+(searchParams.get('lead_token')?'?lead_token='+encodeURIComponent(searchParams.get('lead_token')||''):''):!searchParams.get('flow')&&searchParams.get('sponsored_code')?sponsoredContinuationLogin(searchParams.get('sponsored_code')):'/admin/login'} className="mt-5 inline-flex rounded-2xl bg-slate-950 px-5 py-3 text-sm font-extrabold text-white">Solicitar nuevo acceso</a>
             </>
           ) : (
             <>
