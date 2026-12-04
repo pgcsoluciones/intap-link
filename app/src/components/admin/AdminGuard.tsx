@@ -202,7 +202,7 @@ export default function AdminGuard({ children, requireProfile = true, planScope 
           navigate(route, { replace:true })
           return
         }
-        if (genericEntry && route !== path && !(kind === 'multiaccount' && path === '/admin' && new URLSearchParams(location.search).get('account') === 'paid')) {
+        if (genericEntry && route !== path && !(kind === 'multiaccount' && path === '/admin' && new URLSearchParams(location.search).get('account') === 'paid') && !(kind === 'mixed_link_sponsored' && path === '/admin' && new URLSearchParams(location.search).get('account') === 'paid')) {
           navigate(route, { replace:true })
           return
         }

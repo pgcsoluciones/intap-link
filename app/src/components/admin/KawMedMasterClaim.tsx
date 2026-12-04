@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { apiGet, apiPost } from '../../lib/api'
+import { API_BASE, apiGet, apiPost } from '../../lib/api'
 
 const CODE_KEY='kawvo_kawmed_master_code'
 const RESUME_KEY='kawvo_kawmed_master_resume'
@@ -8,8 +8,8 @@ function valid(code:string){return /^MEDM-[A-Z2-9]{3}-[A-Z2-9]{3}$/.test(code)}
 
 export default function KawMedMasterClaim(){
   const[params]=useSearchParams()
-  const initial=String(params.get('code')||sessionStorage.getItem(CODE_KEY)||localStorage.getItem(CODE_KEY)||'').trim().toUpperCase()
-  const[code,setCode]=useState(initial)
+  const initial=String(params.get('code')||'').trim().toUpperCase()
+  const code=initial
   const[context,setContext]=useState<any>(null)
   const[loading,setLoading]=useState(false)
   const[error,setError]=useState('')
@@ -20,8 +20,8 @@ export default function KawMedMasterClaim(){
   const[confirmed,setConfirmed]=useState(false)
 
   async function lookup(next=code){
-    const normalized=next.trim().toUpperCase();setCode(normalized);setError('');setMessage('');setContext(null)
-    if(!valid(normalized)){setError('Usa un Master KawMed con formato MEDM-XXX-XXX.');return}
+    const normalized=next.trim().toUpperCase();setError('');setMessage('');setContext(null);setConfirmed(false);setAuthKnown(false);setCurrentEmail('');setWrongAccount(false)
+    if(!valid(normalized)){setError('El enlace Master no es válido. Solicita un enlace de activación actualizado.');return}
     setLoading(true)
     try{
       const j:any=await apiGet('/public/kawmed-master/'+encodeURIComponent(normalized))
@@ -40,7 +40,7 @@ export default function KawMedMasterClaim(){
     }catch(e){setError(e instanceof Error?e.message:'No pudimos validar el Master KawMed.')}finally{setLoading(false)}
   }
 
-  useEffect(()=>{if(valid(initial))void lookup(initial)},[])
+  useEffect(()=>{void lookup(initial)},[initial])
 
   async function activate(){
     if(!valid(code)||!confirmed||!authKnown||wrongAccount)return
@@ -74,17 +74,24 @@ export default function KawMedMasterClaim(){
   async function switchAccount(){
     if(!valid(code))return
     setLoading(true);setError('');setMessage('')
-    try{await apiPost('/auth/logout',{})}catch{/* El login retomará el Master aunque el logout remoto falle. */}
-    sessionStorage.setItem(CODE_KEY,code);localStorage.setItem(CODE_KEY,code)
-    sessionStorage.setItem(RESUME_KEY,'1');localStorage.setItem(RESUME_KEY,'1')
-    window.location.assign('/admin/login?resume=kawmed_master&med_master_code='+encodeURIComponent(code))
+    try{
+      const result:any=await apiPost('/auth/logout',{})
+      if(!result?.ok)throw Error('No pudimos cerrar la sesión.')
+      const verify=await fetch(API_BASE+'/me',{credentials:'include',cache:'no-store'})
+      if(verify.status!==401)throw Error('No pudimos verificar el cierre de sesión.')
+      sessionStorage.removeItem('kawvo_intap_active_tab_v1')
+      sessionStorage.setItem(CODE_KEY,code);localStorage.setItem(CODE_KEY,code)
+      sessionStorage.setItem(RESUME_KEY,'1');localStorage.setItem(RESUME_KEY,'1')
+      window.location.assign('/admin/login?resume=kawmed_master&med_master_code='+encodeURIComponent(code))
+    }catch(e){setError(e instanceof Error?e.message:'No pudimos cambiar de cuenta.')}
+    finally{setLoading(false)}
   }
 
   return <main className="min-h-screen bg-slate-50 px-5 py-8 font-['Inter'] text-slate-950"><section className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-[460px] flex-col justify-center">
     <div className="text-center"><p className="text-[11px] font-black uppercase tracking-[.22em] text-cyan-700">KAWMED · MASTER</p><h1 className="mt-3 text-3xl font-black tracking-[-.04em]">Acceso del patrocinador</h1><p className="mt-2 text-sm leading-6 text-slate-500">Activa el acceso privado para administrar programas médicos, lotes, visitadores y trazabilidad.</p></div>
     <div className="mt-7 rounded-[28px] border border-slate-200 bg-white p-5 shadow-sm">
-      <label className="block text-xs font-black uppercase tracking-[.1em] text-slate-500">Código Master KawMed<input value={code} onChange={e=>setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g,'').slice(0,12))} placeholder="MEDM-ABC-123" className="mt-2 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4 text-center font-mono text-lg font-black tracking-[.1em] outline-none focus:border-cyan-400"/></label>
-      <button type="button" onClick={()=>void lookup()} disabled={loading||!valid(code)} className="mt-3 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-black disabled:opacity-40">{loading?'Validando…':'Validar Master'}</button>
+      <p className="text-sm font-bold text-slate-700">{loading?'Verificando el enlace…':'Acceso mediante enlace Master'}</p>
+      {!context&&valid(code)&&!loading&&<button type="button" onClick={()=>void lookup()} className="mt-3 min-h-11 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold">Volver a verificar enlace</button>}
       {context&&<div className="mt-4 rounded-2xl bg-slate-50 p-4"><div className="flex items-center gap-3">{context.logo_url&&<img src={context.logo_url} alt="" className="h-12 w-12 rounded-xl object-contain"/>}<div><p className="text-[11px] font-black uppercase tracking-[.1em] text-cyan-700">Patrocinador KawMed</p><p className="mt-1 font-black">{context.sponsor_name}</p></div></div><div className="mt-3 flex items-center justify-between"><strong className="font-mono">{context.master_code}</strong><span className="rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-black text-emerald-700">{context.status==='claimed'?'Activado':context.status==='inactive'?'Inactivo':'Disponible'}</span></div>{authKnown&&currentEmail&&<div className="mt-4 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm"><p className="text-[11px] font-black uppercase tracking-[.08em] text-slate-400">Sesión actual</p><p className="mt-1 break-all font-bold text-slate-700">{currentEmail}</p></div>}{context.status!=='inactive'&&authKnown&&!wrongAccount&&<label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/><span>Confirmo que este correo es el autorizado para administrar KawMed y acepto activar el Master.</span></label>}
       {context.status!=='inactive'&&!wrongAccount&&<button type="button" onClick={()=>void activate()} disabled={loading||!confirmed||!authKnown} className="mt-4 w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-black text-white disabled:opacity-40">{loading?'Activando…':'Continuar con mi cuenta'}</button>}{wrongAccount&&<div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-left"><p className="text-sm font-black text-rose-700">Esta sesión no está autorizada para activar este Master, o el correo ya tiene una cuenta Link asociada.</p><p className="mt-2 text-xs leading-5 text-rose-600">{currentEmail?<>La sesión actual es <strong>{currentEmail}</strong>. </>:null}Cierra esta sesión e inicia con la cuenta autorizada. El código Master se conservará.</p><button type="button" onClick={()=>void switchAccount()} disabled={loading} className="mt-4 w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-black text-white disabled:opacity-40">{loading?'Cerrando sesión…':'Cerrar sesión y usar correo autorizado'}</button></div>}</div>}
       {context&&!authKnown&&<a href={'/admin/login?resume=kawmed_master&med_master_code='+encodeURIComponent(code)} onClick={()=>{sessionStorage.setItem(RESUME_KEY,'1');localStorage.setItem(RESUME_KEY,'1');sessionStorage.setItem(CODE_KEY,code)}} className="mt-4 block rounded-xl border border-slate-200 p-3 text-center text-sm font-bold">Iniciar sesión con el correo autorizado</a>}

@@ -1,6 +1,7 @@
 import app from './index'
 import { cookieNames } from './lib/cookies'
 import { sponsoredMultiProfileAccess } from './sponsored-multiprofile-access'
+import { sponsoredClaimAuthority } from './sponsored-claim-authority'
 
 const CONSENT_VERSION='sponsored-v1.1-2026-09-17'
 
@@ -41,6 +42,9 @@ app.post('/api/v1/me/sponsored-profile/claim',requireUser,async(c:any)=>{
     return c.json({ok:false,error:'Este dispositivo ya está vinculado a otra cuenta.',code:'sponsored_device_already_linked'},409)
   }
 
+  const authority=await sponsoredClaimAuthority(c,userId,body,multiProfileAllowed)
+  if(!authority.ok)return c.json({ok:false,error:authority.error,code:authority.code},authority.status as 403|409|422)
+
   // Regla general: una cuenta beneficiaria = un perfil/dispositivo patrocinado.
   // La cuenta autorizada para QA y presentaciones puede mantener varios perfiles
   // independientes sin alterar patrocinador, código, URL ni contenido público.
@@ -67,6 +71,11 @@ app.post('/api/v1/me/sponsored-profile/claim',requireUser,async(c:any)=>{
     ])
   }catch(error:any){
     const message=String(error?.message||error||'')
+    // D1 rolled back a competing claim on this exact device. Do not expose
+    // the winning account or turn unrelated constraints into claim conflicts.
+    if(/UNIQUE constraint failed:\s*sponsored_profiles\.artifact_id(?=\s*(?::|$))/i.test(message)){
+      return c.json({ok:false,error:'Este dispositivo ya está vinculado. Vuelve a escanear para verificar tu cuenta.',code:'sponsored_device_already_linked'},409)
+    }
     if(/sponsored_account_already_linked|ux_sponsored_profiles_one_beneficiary_per_user|UNIQUE constraint failed: sponsored_profiles\.user_id/i.test(message)){
       return c.json({ok:false,error:'Esta cuenta ya tiene un dispositivo patrocinado vinculado. Cada cuenta solo puede tener un dispositivo patrocinado.',code:'sponsored_account_already_linked'},409)
     }

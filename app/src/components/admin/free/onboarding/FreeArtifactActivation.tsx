@@ -26,6 +26,7 @@ export default function FreeArtifactActivation() {
   const [product, setProduct] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [confirmed,setConfirmed]=useState(false)
   const [error, setError] = useState('')
   const [noPendingProduct, setNoPendingProduct] = useState(false)
 
@@ -36,18 +37,7 @@ export default function FreeArtifactActivation() {
       let scanPending: any = await apiGet('/me/artifacts/scan/pending')
         .catch(() => ({ ok: false }))
 
-      if (!scanPending.ok) {
-        const scanCode = readScanCode()
-        if (scanCode) {
-          const start: any = await apiPost('/public/artifacts/scan/start', { public_code: scanCode })
-            .catch(() => ({ ok: false }))
-          if (start.ok) {
-            scanPending = await apiGet('/me/artifacts/scan/pending')
-              .catch(() => ({ ok: false }))
-          }
-        }
-      }
-
+      // Never recreate a scan intent from remembered storage on a generic visit.
       if (!active) return
 
       if (scanPending.ok && scanPending.data?.public_code) {
@@ -82,11 +72,11 @@ export default function FreeArtifactActivation() {
   }
 
   const activate = async () => {
-    if (saving || !product) return
+    if (saving || !product || !confirmed || !me?.email) return
     setSaving(true)
     setError('')
 
-    const result: any = await apiPost('/me/artifacts/scan/confirm', {})
+    const result: any = await apiPost('/me/artifacts/scan/confirm', {confirm_account:true,confirm_email:me.email,public_code:product.public_code})
       .catch(() => ({ ok: false, error: 'No se pudo completar la activación.' }))
 
     if (!result.ok) {
@@ -168,7 +158,8 @@ export default function FreeArtifactActivation() {
           </div>
 
           {error && <p className="mt-4 rounded-xl bg-rose-50 px-3 py-3 text-xs font-semibold leading-5 text-rose-700">{error}</p>}
-          <button type="button" onClick={() => void activate()} disabled={saving} className="mt-5 w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-extrabold text-white disabled:opacity-40">
+          <label className="mt-4 flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Confirmo la vinculación de este producto a {me?.email||'mi cuenta'}.</label>
+          <button type="button" onClick={() => void activate()} disabled={saving||!confirmed||!me?.email} className="mt-5 w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-extrabold text-white disabled:opacity-40">
             {saving ? 'Activando…' : 'Confirmar y empezar'}
           </button>
         </div>
