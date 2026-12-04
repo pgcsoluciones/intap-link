@@ -413,6 +413,7 @@ app.post('/api/v1/auth/magic-link/start', async (c) => {
   const authFlow = body?.flow === 'trial' ? 'trial' : body?.flow === 'free_demo_claim' ? 'free_demo_claim' : ''
   const leadToken = authFlow === 'trial' && /^[a-f0-9]{64}$/i.test(String(body?.lead_token||'')) ? String(body.lead_token) : ''
   const demoInvite = /^(?:[a-f0-9]{64}|i-[a-f0-9-]{36})$/i.test(String(body?.demo_invite||'')) ? String(body.demo_invite).toLowerCase() : ''
+  const sponsoredCode = !authFlow&&!demoInvite&&/^[A-Z2-9]{8,24}$/.test(String(body?.sponsored_code||''))?String(body.sponsored_code):''
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return c.json({ ok: false, error: 'Email inválido' }, 400)
 
@@ -456,7 +457,7 @@ app.post('/api/v1/auth/magic-link/start', async (c) => {
   // El callback se construye desde APP_URL server-side: producción usa
   // app.intaprd.com y Preview usa app.preview.intaprd.com.
   const appUrl = configuredAppUrl(c)
-  const magicLink = `${appUrl}/auth/callback?token=${rawToken}${authFlow ? `&flow=${encodeURIComponent(authFlow)}` : ''}${leadToken ? `&lead_token=${encodeURIComponent(leadToken)}` : ''}${demoInvite ? `&demo_invite=${encodeURIComponent(demoInvite)}` : ''}`
+  const magicLink = `${appUrl}/auth/callback?token=${rawToken}${authFlow ? `&flow=${encodeURIComponent(authFlow)}` : ''}${leadToken ? `&lead_token=${encodeURIComponent(leadToken)}` : ''}${demoInvite ? `&demo_invite=${encodeURIComponent(demoInvite)}` : ''}${sponsoredCode?`&sponsored_code=${encodeURIComponent(sponsoredCode)}`:''}`
   const resendKey = (c.env as any).RESEND_API_KEY
   const resendFrom = (c.env as any).RESEND_FROM
 
@@ -531,6 +532,7 @@ app.get('/api/v1/auth/google/start', async (c) => {
   const state = generateToken(16)
   const authFlow = c.req.query('flow') === 'trial' ? 'trial' : c.req.query('flow') === 'free_demo_claim' ? 'free_demo_claim' : ''
   const leadToken = authFlow === 'trial' && /^[a-f0-9]{64}$/i.test(String(c.req.query('lead_token')||'')) ? String(c.req.query('lead_token')) : ''
+  const sponsoredCode = !authFlow&&/^[A-Z2-9]{8,24}$/.test(String(c.req.query('sponsored_code')||''))?String(c.req.query('sponsored_code')):''
   if (authFlow === 'free_demo_claim' && !(await getActiveFreeDemoClaim(c)))
     return c.redirect(`${configuredAppUrl(c)}/claim/free-demo?error=claim_expired`)
   const apiUrl = new URL(c.req.url).origin
@@ -552,6 +554,7 @@ app.get('/api/v1/auth/google/start', async (c) => {
     'Set-Cookie',
     buildScopedCookie(c.env, configuredAppUrl(c), cookieNames(c.env).oauthState, state, 600, '/api/v1/auth/google'),
   )
+  headers.append('Set-Cookie',buildScopedCookie(c.env,configuredAppUrl(c),'kawvo_sponsored_oauth_code',sponsoredCode,sponsoredCode?600:0,'/api/v1/auth/google'))
   if (authFlow === 'trial') {
     headers.append('Set-Cookie', buildScopedCookie(c.env, configuredAppUrl(c), 'kawvo_trial_oauth_flow', 'trial', 600, '/api/v1/auth/google'))
     if (leadToken) headers.append('Set-Cookie', buildScopedCookie(c.env, configuredAppUrl(c), 'kawvo_trial_lead_token', leadToken, 600, '/api/v1/auth/google'))
@@ -572,6 +575,8 @@ app.get('/api/v1/auth/google/callback', async (c) => {
   const claimFlow = parseCookie(cookieHeader, 'kawvo_free_demo_claim_oauth_flow') === 'free_demo_claim'
   const authFlow = trialFlow ? 'trial' : claimFlow ? 'free_demo_claim' : ''
   const trialLeadToken = authFlow === 'trial' ? String(parseCookie(cookieHeader, 'kawvo_trial_lead_token')||'') : ''
+  const sponsoredCode=String(parseCookie(cookieHeader,'kawvo_sponsored_oauth_code')||'')
+  const sponsoredPath=!authFlow&&/^[A-Z2-9]{8,24}$/.test(sponsoredCode)?'/admin/sponsored/activate?public_code='+encodeURIComponent(sponsoredCode):''
   const loginPath = authFlow === 'trial' ? '/trial/login' : authFlow === 'free_demo_claim' ? '/claim/free-demo' : '/admin/login'
 
   if (oauthError || !code)
@@ -681,11 +686,12 @@ app.get('/api/v1/auth/google/callback', async (c) => {
 
   const headers = new Headers()
   const resumeActivation = await hasPendingActivationIntent(c)
-  headers.set('Location', `${appUrl}${authFlow === 'trial' ? `/trial/activate${/^[a-f0-9]{64}$/i.test(trialLeadToken)?`?lead_token=${encodeURIComponent(trialLeadToken)}`:''}` : authFlow === 'free_demo_claim' ? '/admin/free/credentials?claimed=1' : resumeActivation ? '/admin/artifacts/activate' : '/admin'}`)
+  headers.set('Location', `${appUrl}${authFlow === 'trial' ? `/trial/activate${/^[a-f0-9]{64}$/i.test(trialLeadToken)?`?lead_token=${encodeURIComponent(trialLeadToken)}`:''}` : authFlow === 'free_demo_claim' ? '/admin/free/credentials?claimed=1' : sponsoredPath || (resumeActivation ? '/admin/artifacts/activate' : '/admin')}`)
   headers.append('Set-Cookie', sessionCookie)
   headers.append('Set-Cookie', clearState)
   headers.append('Set-Cookie', clearTrialFlow)
   headers.append('Set-Cookie', clearTrialLead)
+  headers.append('Set-Cookie',buildScopedCookie(c.env,appUrl,'kawvo_sponsored_oauth_code','',0,'/api/v1/auth/google'))
   headers.append('Set-Cookie', clearClaimFlow)
   if (authFlow === 'free_demo_claim') headers.append('Set-Cookie', clearClaimCookie)
   return new Response(null, { status: 302, headers })

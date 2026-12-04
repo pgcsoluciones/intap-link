@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { API_BASE, apiGet } from '../../lib/api'
+import {sponsoredContinuationPath} from '../../lib/sponsored-activation-continuation'
 
 const SCAN_PUBLIC_CODE_KEY = 'kawvo_scan_public_code'
 const TEAM_CODE_KEY = 'kawvo_team_join_code'
@@ -61,6 +62,9 @@ export default function AuthCallback() {
           navigate(String(json.data?.next_url || '/admin/free/credentials?claimed=1'), { replace: true })
           return
         }
+
+        const sponsoredPath=!authFlow?sponsoredContinuationPath(searchParams.get('sponsored_code')):''
+        if(sponsoredPath){navigate(sponsoredPath,{replace:true});return}
 
         const demoInvite=String(searchParams.get('demo_invite')||sessionStorage.getItem('kawmed_demo_invite')||localStorage.getItem('kawmed_demo_invite')||'')
         if(/^(?:[a-f0-9]{64}|i-[a-f0-9-]{36})$/.test(demoInvite)){
@@ -134,7 +138,7 @@ export default function AuthCallback() {
   }, [navigate, searchParams])
 
   return (
-    <main className="min-h-screen bg-[#f7f9fc] px-5 py-8 font-['Inter'] text-slate-950">
+    <main className="min-h-screen bg-[#f7f9fc] px-5 py-8 font-['Inter',sans-serif] text-slate-950">
       <section className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-[430px] flex-col items-center justify-center text-center">
         <div className="w-full rounded-[28px] border border-slate-200 bg-white p-6 shadow-[0_18px_55px_rgba(15,23,42,0.08)]">
           {error ? (

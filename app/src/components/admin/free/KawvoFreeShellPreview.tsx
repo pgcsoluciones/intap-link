@@ -13,7 +13,7 @@ import KawvoReadyToPublish from '../shared/KawvoReadyToPublish'
 import { KAWVO_FREE_LEGACY_ROUTE, isKawvoShellPreviewHost, getKawvoShellReturn, type KawvoShellListState, type KawvoShellReturn, type KawvoShellTab } from './KawvoShellReturn'
 
 type Tab=KawvoShellTab
-type Profile={profile_id?:string|number|null;name?:string|null;slug?:string|null;is_published?:number;avatar_url?:string|null;hero_url?:string|null;templateData?:Record<string,unknown>;freeReadiness?:{ready?:boolean;missing?:string[];steps?:{identifier?:boolean}}}
+type Profile={profile_id?:string|number|null;name?:string|null;slug?:string|null;is_published?:number;avatar_url?:string|null;hero_url?:string|null;templateData?:Record<string,unknown>;freeReadiness?:{ready?:boolean;missing?:string[];steps?:{identifier?:boolean;identity?:boolean;photo?:boolean;hero?:boolean;contact?:boolean;quick_actions?:boolean;portfolio?:boolean;services?:boolean}}}
 type Home={kind?:string;route?:string;public_route?:string|null;agenda_route?:string|null;multiple_profiles?:boolean}
 type Team={role?:'none'|'master'|'member';member?:{permissions?:string[]}}
 const allModules:(KawvoListItem&{path:string;permission?:string;ownerOnly?:boolean;excludeDemo?:boolean;requiresIdentity?:boolean})[]=[
@@ -165,7 +165,9 @@ export default function KawvoFreeShellPreview(){
   const readyToPublish=!published&&completion?.ready===true&&publicationBaseReady
   const publicationLabel=published?'Publicado':readyToPublish?'Listo para publicar':'Borrador'
   const publicationStyle=published?'bg-emerald-50 text-emerald-800':readyToPublish?'bg-cyan-50 text-cyan-900':'bg-amber-50 text-amber-900'
-  const nextActionLabel=published?'Administrar mi presentación':readyToPublish?'Revisar y publicar':'Continuar configuración'
+  const steps=completion?.steps
+  const pendingModule=!baseReady?'identity':steps?.contact===false?'contact':steps?.quick_actions===false?'quick':steps?.portfolio===false?'portfolio':steps?.services===false?'services':'identity'
+  const nextActionLabel=published?'Administrar mi presentación':readyToPublish?'Revisar y publicar':'Completar datos ahora'
   const webUrl=String(import.meta.env.VITE_WEB_URL||(import.meta.env.MODE==='production'?'https://intaprd.com':'https://preview.intaprd.com')).replace(/\/$/,'')
   const publicRoute=typeof home?.public_route==='string'&&home.public_route.startsWith('/')&&!home.public_route.startsWith('//')?home.public_route:''
   // Match the existing FreeDashboard public-link fallback when home-route is temporarily unavailable.
@@ -184,7 +186,7 @@ export default function KawvoFreeShellPreview(){
     if(published){setTab('profile');return}
     // Delegated demo management retains its original workflow.
     if(readyToPublish&&delegatedDemo){navigate(KAWVO_FREE_LEGACY_ROUTE);return}
-    if(routeById.has('identity'))navigate('/admin/free/onboarding/identity?from=panel',{state:shellReturnState})
+    if(routeById.has(pendingModule))go(pendingModule)
     else setTab('profile')
   }
   // Match the established Production Free preview contract: authenticated
@@ -217,9 +219,9 @@ export default function KawvoFreeShellPreview(){
       </div>
     </aside>
     <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-4 py-3">
-      <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2"><div className="grid h-10 w-10 place-items-center rounded-xl bg-slate-900 text-xl font-black text-white">K</div><div className="min-w-0 flex-1"><strong className="block text-base">Kawvo Link</strong><span className="text-xs text-slate-500">Mi espacio · Free</span></div>{hasSuperAdminAccess&&<button type="button" onClick={()=>navigate('/superadmin')} className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-slate-950 px-3 text-sm font-bold text-white">Super Admin</button>}</div>
+      <div className="mx-auto flex max-w-[900px] flex-wrap items-center gap-2"><div className="grid h-10 w-10 place-items-center rounded-xl bg-slate-900 text-xl font-black text-white">K</div><div className="min-w-0 flex-1"><strong className="block text-base">Kawvo Link</strong><span className="text-xs text-slate-500">Mi espacio · Free</span></div>{hasSuperAdminAccess&&<button type="button" onClick={()=>navigate('/superadmin')} className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-slate-950 px-3 text-sm font-bold text-white">Super Admin</button>}</div>
     </header>
-    <section className="mx-auto w-full max-w-3xl space-y-4 px-4 pt-5">
+    <section className="mx-auto w-full max-w-[900px] space-y-4 px-4 pt-5">
       <div aria-label="Presentación que estás administrando" className="rounded-2xl border border-slate-200 bg-white px-4 py-3"><div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Cuenta activa · Kawlink Free</p><p className="mt-1 truncate text-sm font-black text-slate-900">{accountName}</p>{accountSlug&&<p className="mt-1 truncate text-xs text-slate-500">{accountSlug}</p>}</div>{allowAccountSwitch&&<button type="button" onClick={()=>navigate('/admin/accounts')} className="min-h-11 rounded-xl border border-cyan-200 bg-cyan-50 px-3 text-sm font-bold text-cyan-900">Cambiar cuenta</button>}</div></div>
       {!delegatedDemo&&<KawvoReadyToPublish identity={accountIdentity?'free:'+(team.role||'none')+':'+accountIdentity:''} ready={readyToPublish} title="Tu presentación está lista para publicar" onReview={()=>{setTab('home');window.requestAnimationFrame(()=>publicationControlsRef.current?.querySelector('button')?.focus())}}/>}
       {tab==='home'&&<>

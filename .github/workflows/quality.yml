@@ -34,6 +34,7 @@ jobs:
       - run: node scripts/test-activation-link-first.mjs
       - run: node scripts/test-p0-activation-confirmation.mjs
       - run: node scripts/test-p0-home-entry.mjs
+      - run: node scripts/test-r4-p0-ux-continuity.mjs
       - run: node scripts/test-p0-master-inspection.mjs
       - run: node scripts/test-intapcard-multiaccount-contract.mjs
       - run: node scripts/test-intapcard-kawmed-integrated-contract.mjs
