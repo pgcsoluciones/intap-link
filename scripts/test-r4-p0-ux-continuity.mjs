@@ -9,7 +9,7 @@ assert.equal(route.sponsoredContinuationPath('ABCD234567'),'/admin/sponsored/act
 for(const bad of ['https://example.org','//example.org','ABCD234567&x=1','ABCD234567/../','TEAM-ABCD-EFGH',''])assert.equal(route.sponsoredContinuationPath(bad),'')
 const bundled=await build({entryPoints:['app/src/lib/sponsored-publication-readiness.ts'],bundle:true,format:'esm',platform:'node',write:false})
 const ready=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'))
-const row={username:'qa',business_name:'QA',profile_role:'beneficiary',specialization:'QA',what_we_do:'QA',phone:'',whatsapp:''}
+const row={username:'qa-test',business_name:'QA',profile_role:'beneficiary',specialization:'QA',what_we_do:'QA',phone:'',whatsapp:''}
 assert.deepEqual(ready.sponsoredMissingFields(row).map(x=>x.module),['contact'])
 assert.equal(ready.sponsoredMissingFields({...row,phone:'8095550100'}).length,0)
 assert.equal(ready.sponsoredMissingFields({...row,profile_role:'sponsor_owner',specialization:'',what_we_do:'',phone:'8095550100'}).length,0)

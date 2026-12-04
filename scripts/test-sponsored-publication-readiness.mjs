@@ -8,6 +8,7 @@ const {sponsoredMissingFields}=await load('sponsored-publication-readiness')
 const {FREE_PROFILE_STARTER_CONTENT}=await load('free-profile-starter-content')
 const row={id:'profile',username:'test-profile',business_name:'Taller Ejemplo QA',specialization:'Tecnología y electrónica',what_we_do:'Reparamos equipos de nuestros clientes en nuestro taller.',phone:'8095550100',whatsapp:'',profile_role:'beneficiary',status:'draft'}
 assert.deepEqual(sponsoredMissingFields(row),[])
+assert.deepEqual(sponsoredMissingFields({...row,username:'qa'}).map(x=>x.code),['usuario'])
 for(const name of ['', '  TU NOMBRE O NEGOCIO  ', 'Tu nombre o negocio.', 'Tu nombre', 'Nombre del negocio'])assert.equal(sponsoredMissingFields({...row,business_name:name})[0].code,'nombre')
 for(const pack of Object.values(FREE_PROFILE_STARTER_CONTENT))assert.deepEqual(sponsoredMissingFields({...row,specialization:pack.role,what_we_do:pack.bio}).map(x=>x.code),['qué hacemos'])
 assert.deepEqual(sponsoredMissingFields({...row,profile_role:'sponsor_owner',specialization:'',what_we_do:''}),[])
