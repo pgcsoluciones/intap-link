@@ -17,7 +17,8 @@ const ACCOUNT='adf4d5ebb625fed2c32e38cef57a6319'
 const BASE='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT
 const ROOT=process.cwd()
 const offline=process.argv[2]==='--prepare-local'
-const resume=process.argv[2]==='AUTORIZO CONTINUAR STAGE R4 UX R3 PREVIEW'
+const reconcile=process.argv[2]==='AUTORIZO RECONCILIAR Y COMPLETAR STAGE R4 UX R3 PREVIEW'
+const resume=reconcile||process.argv[2]==='AUTORIZO CONTINUAR STAGE R4 UX R3 PREVIEW'
 const DIR=offline?mkdtempSync(join(tmpdir(),'kawvo-r3-local-')):join(homedir(),'intap-release-logs','r4-ux-r3-preview-stage-'+CANDIDATE.slice(0,12))
 const PROD_PAGES={'intap-web2':'166657db-e27e-4a5b-9396-1232aa4d0fd0','intap-link':'f4c4990d-98ed-42a3-a989-cd082a7168f4'}
 const PREVIEW_PAGES={'intap-web2':'9f94271e-f5a6-41c2-b722-e3633f1da01a','intap-link':'07aa15e6-637f-4fe5-a7da-b63b766601e3'}
@@ -136,7 +137,6 @@ function requireNoUploadAttempt(){
 }
 function reusePrepared(before,ciRun){
  check(existsSync(DIR),'journal de preparación ausente')
- requireNoUploadAttempt()
  check(equal(load('baseline.private.json'),before),'baseline remota distinta del journal')
  const receipt=load('prepared.json')
  check(receipt.candidate===CANDIDATE&&receipt.ciRun===ciRun,'candidato o CI del journal distintos')
@@ -169,29 +169,58 @@ async function verifyCI(){
  check(run?.status==='completed'&&run.conclusion==='success','CI exacta aún no está verde')
  return run.id
 }
-async function stage(token,before,prepared){
+const hasJournal=name=>existsSync(join(DIR,name))
+const attemptRecord=prepared=>({candidate:CANDIDATE,branch:BRANCH,...prepared})
+async function verifyDeployment(get,prepared,id){
  const {workspace,project,route}=prepared
+ check(/^[0-9a-f-]{36}$/.test(id),'identificador de deployment inválido: '+project)
+ const d=await get('/pages/projects/'+project+'/deployments/'+id)
+ check(d.id===id&&d.environment==='preview'&&d.latest_stage?.status==='success'&&d.uses_functions===true&&d.deployment_trigger?.metadata?.branch===BRANCH&&d.deployment_trigger?.metadata?.commit_hash===CANDIDATE,'metadata Stage no acreditada: '+project)
+ check(new RegExp('^https://[a-f0-9]{8,}\\.'+project+'\\.pages\\.dev$').test(d.url),'origen inmutable no acreditado: '+project)
+ const verified={...prepared,deployment:id,origin:d.url}
+ const receipt=workspace+'-uploaded.json'
+ if(hasJournal(receipt))check(equal(load(receipt),verified),'recibo de carga distinto: '+workspace)
+ await verifySurface(d.url,route,prepared)
+ if(prepared.trial)await readback(async()=>check(sha(await bytes(d.url+prepared.trial.entry))===prepared.trial.sha256,'chunk Trial distinto'))
+ return verified
+}
+function saveUploaded(verified){
+ const receipt=verified.workspace+'-uploaded.json'
+ if(hasJournal(receipt))check(equal(load(receipt),verified),'recibo de carga distinto: '+verified.workspace)
+ else save(receipt,verified)
+}
+async function reconcileSurface(get,prepared){
+ const {workspace,project}=prepared
+ const attempt=workspace+'-attempt.json'
+ if(hasJournal(attempt))check(equal(load(attempt),attemptRecord(prepared)),'intento local distinto: '+workspace)
+ const started=[attempt,workspace+'-uploaded.json',workspace+'-deploy.private.log'].some(hasJournal)
+ const rows=await listBranchDeployments(get,project)
+ console.log(JSON.stringify({
+  result:'R4_UX_R3_STAGE_INVENTORY',workspace,project,localAttempt:started,
+  deployments:rows.map(row=>({id:row.id,status:row.latest_stage?.status,commit:row.deployment_trigger?.metadata?.commit_hash})),
+ }))
+ check(rows.length<=1,'hay más de un deployment en la rama: '+project)
+ if(rows.length===1)return verifyDeployment(get,prepared,rows[0].id)
+ check(!started,'intento local sin deployment visible para '+workspace+'; conservar el journal y revisar el log privado')
+ return null
+}
+async function stage(token,before,prepared){
+ const {workspace,project}=prepared
  const get=p=>request(token,'GET',p)
  const config=await get('/pages/projects/'+project)
  check(config.production_branch&&config.production_branch!==BRANCH&&config.source?.config?.production_deployments_enabled===false,'rama Stage insegura: '+project)
  const deployments=()=>listBranchDeployments(get,project)
  check((await deployments()).length===0,'rama Stage ya usada: '+project)
  check(equal(await live(auth()),before),'baseline cambió antes de cargar '+workspace)
- save(workspace+'-attempt.json',{candidate:CANDIDATE,branch:BRANCH,...prepared})
- const out=command(join(ROOT,'node_modules/.bin/wrangler'),['pages','deploy',workspace+'/dist','--project-name',project,'--branch',BRANCH,'--commit-hash',CANDIDATE,'--commit-dirty=false'],SOURCE,workspace+'-deploy.private.log')
- check(/Uploading Functions bundle/i.test(out),'Functions no acreditadas: '+project)
+ save(workspace+'-attempt.json',attemptRecord(prepared))
+ command(join(ROOT,'node_modules/.bin/wrangler'),['pages','deploy',workspace+'/dist','--project-name',project,'--branch',BRANCH,'--commit-hash',CANDIDATE,'--commit-dirty=false'],SOURCE,workspace+'-deploy.private.log')
  const deployment=await readback(async()=>{
   const rows=await deployments()
   check(rows.length===1,'deployment ambiguo o aún no visible: '+project)
-  const [d]=rows
-  check(d.environment==='preview'&&d.latest_stage?.status==='success'&&d.uses_functions===true&&d.deployment_trigger?.metadata?.commit_hash===CANDIDATE,'metadata Stage no acreditada: '+project)
-  check(new RegExp('^https://[a-f0-9]{8,}\\.'+project+'\\.pages\\.dev$').test(d.url)&&out.includes(d.url),'origen inmutable no acreditado: '+project)
-  return d
+  return rows[0]
  })
- const verified={...prepared,deployment:deployment.id,origin:deployment.url}
- save(workspace+'-uploaded.json',verified)
- await verifySurface(deployment.url,route,prepared)
- if(prepared.trial)await readback(async()=>check(sha(await bytes(deployment.url+prepared.trial.entry))===prepared.trial.sha256,'chunk Trial distinto'))
+ const verified=await readback(()=>verifyDeployment(get,prepared,deployment.id))
+ saveUploaded(verified)
  return verified
 }
 
@@ -204,8 +233,8 @@ async function main(){
  if(offline){console.log(JSON.stringify({result:'R4_UX_R3_LOCAL_PREPARED',candidate:CANDIDATE,surfaces:prepare()},null,2));return}
  check(!['CLOUDFLARE_API_TOKEN','CF_API_TOKEN','CLOUDFLARE_API_KEY','CF_API_KEY'].some(k=>process.env[k]),'usar OAuth habitual')
  check(git('ls-remote','https://github.com/pgcsoluciones/intap-link.git','refs/heads/qa/kawvo-r4-publication-ux-r3-2026-12-05').split(/\s+/)[0]===CANDIDATE,'candidato cambió')
- if(resume)requireNoUploadAttempt()
- else check(!existsSync(DIR),'journal Stage existente; usar continuación solo si aún no hubo cargas')
+ if(resume&&!reconcile)requireNoUploadAttempt()
+ if(!resume)check(!existsSync(DIR),'journal Stage existente; usar continuación solo si aún no hubo cargas')
  check(Number(execFileSync('df',['-Pk',homedir()],{encoding:'utf8'}).trim().split('\n').pop().trim().split(/\s+/)[3])>=2*1024*1024,'espacio libre inferior a 2 GiB')
  const ciRun=await verifyCI()
  const token=auth(),before=await live(token)
@@ -225,12 +254,22 @@ async function main(){
   save('prepared.json',{candidate:CANDIDATE,ciRun,prepared})
  }
  const [appBuild,webBuild]=prepared
- const app=await stage(auth(),before,appBuild)
- const web=await stage(auth(),before,webBuild)
+ const existing=[]
+ if(reconcile){
+  const get=p=>request(token,'GET',p)
+  const inventory=await Promise.allSettled(prepared.map(build=>reconcileSurface(get,build)))
+  for(const outcome of inventory)if(outcome.status==='rejected')throw outcome.reason
+  existing.push(...inventory.map(outcome=>outcome.value))
+  check(!hasJournal('stage-pass.json')||existing.every(Boolean),'recibo Stage sin ambos deployments acreditados')
+  for(const verified of existing)if(verified)saveUploaded(verified)
+ }
+ const app=existing[0]||await stage(auth(),before,appBuild)
+ const web=existing[1]||await stage(auth(),before,webBuild)
  check(equal(await live(auth()),before),'baseline cambió; conservar Stage sin activar')
  for(const s of surfaces)await verifySurface(s.official,s.route,previous[s.workspace])
  const result={result:'R4_UX_R3_STAGE_APP_WEB_PASS',candidate:CANDIDATE,ciRun,app,web,rollback:before.proof,apiRecompiled:false,previewActive:false,productionUnchanged:true,dbWrites:0,authenticatedQA:'PENDING',evidence:DIR}
- save('stage-pass.json',result)
+ if(hasJournal('stage-pass.json'))check(equal(load('stage-pass.json'),result),'recibo Stage distinto')
+ else save('stage-pass.json',result)
  console.log(JSON.stringify(result,null,2))
 }
 main().catch(e=>{const msg=String(e?.message||'');console.error(msg.startsWith('BLOCKED:')?msg:'BLOCKED: '+(e?.code||e?.name||'Error'));console.error('Evidence: '+DIR);process.exitCode=1})
