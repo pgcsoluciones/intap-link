@@ -25,14 +25,20 @@ assert.ok(dash.includes('shellEnabled&&hasUsername&&')&&dash.includes("shellNavi
 assert.ok(read('app/src/components/admin/free/KawvoFreeShellPreview.tsx').includes('go(pendingModule)'))
 assert.ok(read('app/src/components/admin/AuthCallback.tsx').includes("sponsoredContinuationLogin(searchParams.get('sponsored_code'))"))
 assert.ok(read('app/src/components/admin/free/onboarding/FreeOnboardingWelcome.tsx').includes("font-['Inter',sans-serif]"))
-for(const anchor of ['home','master','editor']){
+for(const anchor of ['home','master','editor','ready']){
  assert.ok(dash.includes("setPublicationConfirm('"+anchor+"')"),anchor+' request')
  assert.ok(dash.includes("publicationControls('"+anchor+"')"),anchor+' local confirmation')
 }
 assert.ok(dash.includes('publicationConfirm===anchor&&!publicationBlocked'))
 assert.ok(dash.includes('publicationFeedback===anchor'))
-assert.ok(dash.includes('{shellEnabled&&missingNotice}{!shellEnabled&&publicationBlocked'))
+assert.ok(dash.includes("{missingNotice}{publicationControls('editor')}"))
 assert.ok(dash.includes('disabled:cursor-not-allowed disabled:opacity-40'))
 assert.ok(dash.includes('sponsored-description-hint')&&dash.includes("fieldMissing('qué hacemos')"))
 assert.ok(!dash.includes('setPublicationConfirm(true)'))
+assert.ok(dash.includes('setPendingPublicationField(')&&dash.includes('field.getClientRects().length'))
+assert.ok(dash.includes('[pendingPublicationField,shellTab,surface.module,viewMode]'))
+assert.ok(dash.includes("id={'sponsored-confirm-'+anchor}"))
+assert.ok(dash.includes("onReview={()=>setPublicationConfirm('ready')}"))
+assert.ok(dash.includes("block:'nearest',behavior:'auto'"))
+assert.ok(dash.includes('Descripción de tu actividad (Qué hacemos)'))
 console.log('PASS R4 P0 UX continuation, publication routing and local confirmation')
