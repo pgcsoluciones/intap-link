@@ -17,6 +17,7 @@ const ACCOUNT='adf4d5ebb625fed2c32e38cef57a6319'
 const BASE='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT
 const ROOT=process.cwd()
 const offline=process.argv[2]==='--prepare-local'
+const resume=process.argv[2]==='AUTORIZO CONTINUAR STAGE R4 UX R3 PREVIEW'
 const DIR=offline?mkdtempSync(join(tmpdir(),'kawvo-r3-local-')):join(homedir(),'intap-release-logs','r4-ux-r3-preview-stage-'+CANDIDATE.slice(0,12))
 const PROD_PAGES={'intap-web2':'166657db-e27e-4a5b-9396-1232aa4d0fd0','intap-link':'f4c4990d-98ed-42a3-a989-cd082a7168f4'}
 const PREVIEW_PAGES={'intap-web2':'9f94271e-f5a6-41c2-b722-e3633f1da01a','intap-link':'07aa15e6-637f-4fe5-a7da-b63b766601e3'}
@@ -25,6 +26,7 @@ const sha=x=>createHash('sha256').update(x).digest('hex')
 const sort=x=>Array.isArray(x)?x.map(sort):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,sort(x[k])])):x
 const equal=(a,b)=>JSON.stringify(sort(a??null))===JSON.stringify(sort(b??null))
 const save=(name,v)=>writeFileSync(join(DIR,name),JSON.stringify(v,null,2),{mode:0o600,flag:'wx'})
+const load=name=>JSON.parse(readFileSync(join(DIR,name),'utf8'))
 const git=(...a)=>execFileSync('git',a,{cwd:ROOT,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
 function auth(){
   if(process.env.CLOUDFLARE_API_TOKEN)return 'Bearer '+process.env.CLOUDFLARE_API_TOKEN
@@ -109,13 +111,55 @@ function prepare(){
   command('npm',['run','build:preview','-w',workspace],SOURCE,workspace+'-build.private.log')
   const bundle=join(DIR,workspace+'-functions.bundle')
   command(wrangler,['pages','functions','build','functions','--outfile',bundle,'--output-routes-path',join(DIR,workspace+'-functions-routes.json'),'--build-output-directory',workspace+'/dist'],SOURCE,workspace+'-functions.private.log')
-  const index=entry(readFileSync(join(SOURCE,workspace,'dist/index.html')))
-  check(index,workspace+' sin bundle principal')
-  const trial=workspace==='web'?readFileSync(join(SOURCE,workspace,'dist',index.slice(1)),'utf8').match(/assets\/(KawvoTrial-[A-Za-z0-9_-]+\.js)/)?.[0]:null
-  if(workspace==='web')check(trial,'bundle diferido Trial ausente')
-  return {...s,entry:index,sha256:sha(readFileSync(join(SOURCE,workspace,'dist',index.slice(1)))),functionsSha256:sha(readFileSync(bundle)),trial:trial?{entry:'/'+trial,sha256:sha(readFileSync(join(SOURCE,workspace,'dist',trial)))}:null}
+  return inspectBuild(s)
  })
 }
+function inspectBuild(surface){
+ const {workspace}=surface
+ const dist=join(SOURCE,workspace,'dist')
+ const index=entry(readFileSync(join(dist,'index.html')))
+ check(index,workspace+' sin bundle principal')
+ const script=readFileSync(join(dist,index.slice(1)))
+ const trial=workspace==='web'?script.toString('utf8').match(/assets\/(KawvoTrial-[A-Za-z0-9_-]+\.js)/)?.[0]:null
+ if(workspace==='web')check(trial,'bundle diferido Trial ausente')
+ return {
+  ...surface,entry:index,sha256:sha(script),
+  functionsSha256:sha(readFileSync(join(DIR,workspace+'-functions.bundle'))),
+  trial:trial?{entry:'/'+trial,sha256:sha(readFileSync(join(dist,trial)))}:null,
+ }
+}
+function requireNoUploadAttempt(){
+ const journals=surfaces.flatMap(({workspace})=>[
+  workspace+'-attempt.json',workspace+'-uploaded.json',workspace+'-deploy.private.log',
+ ])
+ check(![...journals,'stage-pass.json'].some(name=>existsSync(join(DIR,name))),'ya existe un intento de carga; reconciliar antes de continuar')
+}
+function reusePrepared(before,ciRun){
+ check(existsSync(DIR),'journal de preparación ausente')
+ requireNoUploadAttempt()
+ check(equal(load('baseline.private.json'),before),'baseline remota distinta del journal')
+ const receipt=load('prepared.json')
+ check(receipt.candidate===CANDIDATE&&receipt.ciRun===ciRun,'candidato o CI del journal distintos')
+ const prepared=surfaces.map(inspectBuild)
+ check(equal(receipt.prepared,prepared),'artefactos preparados distintos del journal')
+ return prepared
+}
+async function listBranchDeployments(get,project){
+ const perPage=10
+ const seen=new Set(), matches=[]
+ for(let page=1;;page++){
+  const result=await get('/pages/projects/'+project+'/deployments?env=preview&per_page='+perPage+'&page='+page)
+  const rows=Array.isArray(result)?result:result?.items
+  check(Array.isArray(rows)&&rows.length<=perPage,'página de deployments no acreditada: '+project)
+  for(const row of rows){
+   check(row?.id&&!seen.has(row.id),'paginación inestable: '+project)
+   seen.add(row.id)
+   if(row.deployment_trigger?.metadata?.branch===BRANCH)matches.push(row)
+  }
+  if(rows.length<perPage)return matches
+ }
+}
+
 async function verifyCI(){
  const url='https://api.github.com/repos/pgcsoluciones/intap-link/actions/workflows/quality.yml/runs?event=pull_request&head_sha='+CANDIDATE
  const res=await fetch(url,{headers:{Accept:'application/vnd.github+json','User-Agent':'Kawvo-R4-Preview'},redirect:'error',signal:AbortSignal.timeout(30000)})
@@ -130,12 +174,7 @@ async function stage(token,before,prepared){
  const get=p=>request(token,'GET',p)
  const config=await get('/pages/projects/'+project)
  check(config.production_branch&&config.production_branch!==BRANCH&&config.source?.config?.production_deployments_enabled===false,'rama Stage insegura: '+project)
- const deployments=async()=>{
-  const list=await get('/pages/projects/'+project+'/deployments?env=preview&per_page=50')
-  const rows=Array.isArray(list)?list:list?.items
-  check(Array.isArray(rows),'inventario de Pages no acreditado: '+project)
-  return rows.filter(d=>d.deployment_trigger?.metadata?.branch===BRANCH)
- }
+ const deployments=()=>listBranchDeployments(get,project)
  check((await deployments()).length===0,'rama Stage ya usada: '+project)
  check(equal(await live(auth()),before),'baseline cambió antes de cargar '+workspace)
  save(workspace+'-attempt.json',{candidate:CANDIDATE,branch:BRANCH,...prepared})
@@ -157,7 +196,7 @@ async function stage(token,before,prepared){
 }
 
 async function main(){
- check(process.argv.length===3&&(offline||process.argv[2]==='AUTORIZO STAGE R4 UX R3 PREVIEW'),'autorización Stage requerida')
+ check(process.argv.length===3&&(offline||resume||process.argv[2]==='AUTORIZO STAGE R4 UX R3 PREVIEW'),'autorización Stage requerida')
  check(git('rev-parse',CANDIDATE+'^{commit}')===CANDIDATE,'falta candidato exacto')
  git('diff','--exit-code',ACTIVE_SOURCE,CANDIDATE,'--','api','functions','shared','package.json','package-lock.json','app/package.json','web/package.json','api/package.json','docs/releases')
  git('diff','--exit-code','HEAD',CANDIDATE,'--','package.json','package-lock.json','app/package.json','web/package.json','api/package.json')
@@ -165,7 +204,8 @@ async function main(){
  if(offline){console.log(JSON.stringify({result:'R4_UX_R3_LOCAL_PREPARED',candidate:CANDIDATE,surfaces:prepare()},null,2));return}
  check(!['CLOUDFLARE_API_TOKEN','CF_API_TOKEN','CLOUDFLARE_API_KEY','CF_API_KEY'].some(k=>process.env[k]),'usar OAuth habitual')
  check(git('ls-remote','https://github.com/pgcsoluciones/intap-link.git','refs/heads/qa/kawvo-r4-publication-ux-r3-2026-12-05').split(/\s+/)[0]===CANDIDATE,'candidato cambió')
- check(!existsSync(DIR),'journal Stage existente; reconciliar antes de intentar otra carga')
+ if(resume)requireNoUploadAttempt()
+ else check(!existsSync(DIR),'journal Stage existente; usar continuación solo si aún no hubo cargas')
  check(Number(execFileSync('df',['-Pk',homedir()],{encoding:'utf8'}).trim().split('\n').pop().trim().split(/\s+/)[3])>=2*1024*1024,'espacio libre inferior a 2 GiB')
  const ciRun=await verifyCI()
  const token=auth(),before=await live(token)
@@ -174,10 +214,16 @@ async function main(){
   previous[s.workspace]=await verifySurface(before.proof.pages[s.project].origin,s.route)
   await verifySurface(s.official,s.route,previous[s.workspace])
  }
- mkdirSync(DIR,{recursive:true,mode:0o700})
- save('baseline.private.json',before)
- const prepared=prepare()
- save('prepared.json',{candidate:CANDIDATE,ciRun,prepared})
+ let prepared
+ if(resume){
+  prepared=reusePrepared(before,ciRun)
+  console.log('PASS: preparación anterior verificada; App y Web se reutilizan.')
+ }else{
+  mkdirSync(DIR,{recursive:true,mode:0o700})
+  save('baseline.private.json',before)
+  prepared=prepare()
+  save('prepared.json',{candidate:CANDIDATE,ciRun,prepared})
+ }
  const [appBuild,webBuild]=prepared
  const app=await stage(auth(),before,appBuild)
  const web=await stage(auth(),before,webBuild)
