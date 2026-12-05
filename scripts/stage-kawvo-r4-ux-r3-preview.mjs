@@ -1,0 +1,190 @@
+// Build and stage the pinned App and Web in their Preview Pages projects.
+import {execFileSync} from 'node:child_process'
+import {existsSync,mkdirSync,readFileSync,writeFileSync,symlinkSync,mkdtempSync} from 'node:fs'
+import {homedir,tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {createHash} from 'node:crypto'
+
+process.umask(0o077)
+const CANDIDATE='5ca195412f57f8754cdad42a5b21a046b131ed6b'
+const WORKER='intap-api-preview'
+const ACTIVE='264fa91b-3246-4fb4-bed8-d85825b23d54'
+const ACTIVE_SHA='ae6beece382c8da607561c596e4f5c6ce4dbbd8866ca8555e80fea75e2844030'
+const ACTIVE_SOURCE='508be45988a8daa5bd4a3c27fd23f6ad01a5db28'
+const PROD='766e8d93-260c-4fb7-841c-a833515bf9d6'
+const DB='e9f46214-623f-48da-af13-74198e12b222'
+const ACCOUNT='adf4d5ebb625fed2c32e38cef57a6319'
+const BASE='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT
+const ROOT=process.cwd()
+const offline=process.argv[2]==='--prepare-local'
+const DIR=offline?mkdtempSync(join(tmpdir(),'kawvo-r3-local-')):join(homedir(),'intap-release-logs','r4-ux-r3-preview-stage-'+CANDIDATE.slice(0,12))
+const PROD_PAGES={'intap-web2':'166657db-e27e-4a5b-9396-1232aa4d0fd0','intap-link':'f4c4990d-98ed-42a3-a989-cd082a7168f4'}
+const PREVIEW_PAGES={'intap-web2':'9f94271e-f5a6-41c2-b722-e3633f1da01a','intap-link':'07aa15e6-637f-4fe5-a7da-b63b766601e3'}
+const check=(ok,msg)=>{if(!ok)throw Error('BLOCKED: '+msg)}
+const sha=x=>createHash('sha256').update(x).digest('hex')
+const sort=x=>Array.isArray(x)?x.map(sort):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,sort(x[k])])):x
+const equal=(a,b)=>JSON.stringify(sort(a??null))===JSON.stringify(sort(b??null))
+const save=(name,v)=>writeFileSync(join(DIR,name),JSON.stringify(v,null,2),{mode:0o600,flag:'wx'})
+const git=(...a)=>execFileSync('git',a,{cwd:ROOT,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+function auth(){
+  if(process.env.CLOUDFLARE_API_TOKEN)return 'Bearer '+process.env.CLOUDFLARE_API_TOKEN
+  execFileSync(join(ROOT,'node_modules/.bin/wrangler'),['whoami'],{cwd:ROOT,stdio:'pipe',env:{...process.env,WRANGLER_SEND_METRICS:'false'}})
+  const paths=['Library/Preferences/.wrangler/config/default.toml','.wrangler/config/default.toml','.config/.wrangler/config/default.toml'].map(p=>join(homedir(),p)).filter(existsSync)
+  check(paths.length===1,'sesión Wrangler ausente o ambigua')
+  const token=readFileSync(paths[0],'utf8').match(/^oauth_token\s*=\s*"([^"\r\n]+)"/m)?.[1]
+  check(token,'sesión sin token legible después de whoami')
+  return 'Bearer '+token
+}
+async function request(token,method,path,payload){return readback(()=>requestOnce(token,method,path,payload))}
+async function requestOnce(token,method,path,payload){
+  check(method==='GET'&&!payload,'solo GET Cloudflare API; Stage App por Wrangler')
+  let res=await fetch(BASE+path,{method,headers:{Authorization:token,...(payload?{'Content-Type':'application/json'}:{})},body:payload?JSON.stringify(payload):undefined,redirect:'error',signal:AbortSignal.timeout(method==='GET'?30000:120000)})
+  if(method==='GET'&&res.status===401&&!process.env.CLOUDFLARE_API_TOKEN){await res.arrayBuffer();res=await fetch(BASE+path,{method:'GET',headers:{Authorization:auth()},redirect:'error',signal:AbortSignal.timeout(30000)})}
+  const j=await res.json().catch(()=>null)
+  check(res.ok&&j?.success===true,method+' '+path+' HTTP '+res.status+' codes '+(j?.errors||[]).map(e=>e.code).join(','))
+  return j.result
+}
+async function live(token){
+  const get=p=>request(token,'GET',p)
+  const active=async(worker,expected)=>{
+    const d=await get('/workers/scripts/'+worker+'/deployments'),current=d.deployments?.[0]
+    check(current?.id&&current.versions?.length===1&&current.versions[0].version_id===expected&&Number(current.versions[0].percentage)===100,'versión activa cambió: '+worker)
+    return {id:current.id,version:expected}
+  }
+  const preview=await active(WORKER,ACTIVE),production=await active('intap-api',PROD)
+  const v=await get('/workers/workers/'+WORKER+'/versions/'+ACTIVE+'?include=modules')
+  check(v.id===ACTIVE&&v.bindings?.length===39&&new Set(v.bindings.map(b=>b.name)).size===39,'inventario de bindings distinto')
+  check(v.modules?.length===1&&v.main_module===v.modules[0].name&&v.main_module==='preview-frontdoor-entry.js','entrypoint original distinto')
+  check(v.modules[0].content_type==='application/javascript+module'&&sha(Buffer.from(v.modules[0].content_base64,'base64'))===ACTIVE_SHA,'MIME o SHA original distinto')
+  check(v.compatibility_date==='2024-02-08'&&equal(v.compatibility_flags||[],[]),'runtime no esperado')
+  check(!Object.keys(v.assets||{}).length&&!v.containers?.length&&!Object.keys(v.migrations||{}).length,'assets/containers/migraciones fuera de alcance')
+  check(Object.entries(v.exports||{}).every(([name,x])=>name==='default'&&x.type==='worker'&&(!x.state||x.state==='created')),'exports fuera de alcance')
+  const binding=n=>v.bindings.find(b=>b.name===n)
+  check(binding('ENVIRONMENT')?.text==='preview'&&binding('DB')?.type==='d1'&&(binding('DB')?.id||binding('DB')?.database_id)===DB&&binding('BUCKET')?.type==='r2_bucket'&&binding('BUCKET')?.bucket_name==='intap-r2-preview','aislamiento D1/R2 no acreditado')
+  const pages={}
+  for(const [project,field] of [['intap-web2','APP_PAGES_ORIGIN'],['intap-link','WEB_PAGES_ORIGIN']]){
+    const p=await get('/pages/projects/'+project)
+    check(p.source?.config?.production_deployments_enabled===false&&p.canonical_deployment?.id===PROD_PAGES[project]&&p.canonical_deployment?.environment==='production','Pages Producción cambió: '+project)
+    const d=await get('/pages/projects/'+project+'/deployments/'+PREVIEW_PAGES[project])
+    check(d.id===PREVIEW_PAGES[project]&&d.environment==='preview'&&d.latest_stage?.status==='success','rollback Preview no acreditado: '+project)
+    check([d.url,...(d.aliases||[])].includes(binding(field)?.text),'origen Preview no coincide: '+project)
+    pages[project]={production:p.canonical_deployment.id,preview:d.id,origin:binding(field).text}
+  }
+  return {v,proof:{preview,production,pages,moduleSha:sha(Buffer.from(v.modules[0].content_base64,'base64'))}}
+}
+
+const BRANCH='qa-r4-ux-r3-'+CANDIDATE.slice(0,12)
+const SOURCE=join(DIR,'source')
+const ENV={...process.env,CLOUDFLARE_ACCOUNT_ID:ACCOUNT,WRANGLER_SEND_METRICS:'false'}
+delete ENV.KAWVO_QA_ORIGIN
+function command(bin,args,cwd,log){
+ try{const out=execFileSync(bin,args,{cwd,env:ENV,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:32*1024*1024,timeout:900000});writeFileSync(join(DIR,log),out,{mode:0o600,flag:'wx'});return out}
+ catch(e){if(!existsSync(join(DIR,log)))writeFileSync(join(DIR,log),String(e.stdout||'')+String(e.stderr||''),{mode:0o600,flag:'wx'});throw Error('BLOCKED: '+log+'; conservar evidencia, no repetir upload ambiguo')}
+}
+async function bytes(url){const r=await fetch(url,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000)});check(r.ok,'HTTP '+r.status+' '+url);return Buffer.from(await r.arrayBuffer())}
+async function readback(fn){let last;for(let i=0;i<5;i++){try{return await fn()}catch(e){last=e;if(i<4)await new Promise(r=>setTimeout(r,3000*(i+1)))}}throw last}
+const entry=x=>x.toString().match(/\/assets\/index-[A-Za-z0-9_-]+\.js/)?.[0]
+const surfaces=[
+ {workspace:'app',project:'intap-web2',route:'/admin/login',official:'https://app.preview.intaprd.com'},
+ {workspace:'web',project:'intap-link',route:'/trial',official:'https://preview.intaprd.com'},
+]
+async function verifySurface(origin,route,expected){
+ return readback(async()=>{
+  const current=entry(await bytes(origin+route))
+  check(current&&(!expected||current===expected.entry),'entry de Pages distinto: '+origin)
+  const digest=sha(await bytes(origin+current))
+  check(!expected||digest===expected.sha256,'bundle de Pages distinto: '+origin)
+  return {entry:current,sha256:digest}
+ })
+}
+function prepare(){
+ mkdirSync(SOURCE,{mode:0o700})
+ execFileSync('tar',['-x','-C',SOURCE],{input:execFileSync('git',['archive',CANDIDATE],{cwd:ROOT,maxBuffer:256*1024*1024}),stdio:['pipe','pipe','pipe']})
+ for(const rel of ['node_modules','app/node_modules','api/node_modules','web/node_modules']){
+  if(existsSync(join(ROOT,rel)))symlinkSync(join(ROOT,rel),join(SOURCE,rel),'dir')
+ }
+ const wrangler=join(ROOT,'node_modules/.bin/wrangler')
+ return surfaces.map(s=>{
+  const {workspace}=s
+  command('npm',['run','build:preview','-w',workspace],SOURCE,workspace+'-build.private.log')
+  const bundle=join(DIR,workspace+'-functions.bundle')
+  command(wrangler,['pages','functions','build','functions','--outfile',bundle,'--output-routes-path',join(DIR,workspace+'-functions-routes.json'),'--build-output-directory',workspace+'/dist'],SOURCE,workspace+'-functions.private.log')
+  const index=entry(readFileSync(join(SOURCE,workspace,'dist/index.html')))
+  check(index,workspace+' sin bundle principal')
+  const trial=workspace==='web'?readFileSync(join(SOURCE,workspace,'dist',index.slice(1)),'utf8').match(/assets\/(KawvoTrial-[A-Za-z0-9_-]+\.js)/)?.[0]:null
+  if(workspace==='web')check(trial,'bundle diferido Trial ausente')
+  return {...s,entry:index,sha256:sha(readFileSync(join(SOURCE,workspace,'dist',index.slice(1)))),functionsSha256:sha(readFileSync(bundle)),trial:trial?{entry:'/'+trial,sha256:sha(readFileSync(join(SOURCE,workspace,'dist',trial)))}:null}
+ })
+}
+async function verifyCI(){
+ const url='https://api.github.com/repos/pgcsoluciones/intap-link/actions/workflows/quality.yml/runs?event=pull_request&head_sha='+CANDIDATE
+ const res=await fetch(url,{headers:{Accept:'application/vnd.github+json','User-Agent':'Kawvo-R4-Preview'},redirect:'error',signal:AbortSignal.timeout(30000)})
+ check(res.ok,'CI no accesible')
+ const {workflow_runs}=await res.json()
+ const run=workflow_runs?.find(r=>r.head_sha===CANDIDATE)
+ check(run?.status==='completed'&&run.conclusion==='success','CI exacta aún no está verde')
+ return run.id
+}
+async function stage(token,before,prepared){
+ const {workspace,project,route}=prepared
+ const get=p=>request(token,'GET',p)
+ const config=await get('/pages/projects/'+project)
+ check(config.production_branch&&config.production_branch!==BRANCH&&config.source?.config?.production_deployments_enabled===false,'rama Stage insegura: '+project)
+ const deployments=async()=>{
+  const list=await get('/pages/projects/'+project+'/deployments?env=preview&per_page=50')
+  const rows=Array.isArray(list)?list:list?.items
+  check(Array.isArray(rows),'inventario de Pages no acreditado: '+project)
+  return rows.filter(d=>d.deployment_trigger?.metadata?.branch===BRANCH)
+ }
+ check((await deployments()).length===0,'rama Stage ya usada: '+project)
+ check(equal(await live(auth()),before),'baseline cambió antes de cargar '+workspace)
+ save(workspace+'-attempt.json',{candidate:CANDIDATE,branch:BRANCH,...prepared})
+ const out=command(join(ROOT,'node_modules/.bin/wrangler'),['pages','deploy',workspace+'/dist','--project-name',project,'--branch',BRANCH,'--commit-hash',CANDIDATE,'--commit-dirty=false'],SOURCE,workspace+'-deploy.private.log')
+ check(/Uploading Functions bundle/i.test(out),'Functions no acreditadas: '+project)
+ const deployment=await readback(async()=>{
+  const rows=await deployments()
+  check(rows.length===1,'deployment ambiguo o aún no visible: '+project)
+  const [d]=rows
+  check(d.environment==='preview'&&d.latest_stage?.status==='success'&&d.uses_functions===true&&d.deployment_trigger?.metadata?.commit_hash===CANDIDATE,'metadata Stage no acreditada: '+project)
+  check(new RegExp('^https://[a-f0-9]{8,}\\.'+project+'\\.pages\\.dev$').test(d.url)&&out.includes(d.url),'origen inmutable no acreditado: '+project)
+  return d
+ })
+ const verified={...prepared,deployment:deployment.id,origin:deployment.url}
+ save(workspace+'-uploaded.json',verified)
+ await verifySurface(deployment.url,route,prepared)
+ if(prepared.trial)await readback(async()=>check(sha(await bytes(deployment.url+prepared.trial.entry))===prepared.trial.sha256,'chunk Trial distinto'))
+ return verified
+}
+
+async function main(){
+ check(process.argv.length===3&&(offline||process.argv[2]==='AUTORIZO STAGE R4 UX R3 PREVIEW'),'autorización Stage requerida')
+ check(git('rev-parse',CANDIDATE+'^{commit}')===CANDIDATE,'falta candidato exacto')
+ git('diff','--exit-code',ACTIVE_SOURCE,CANDIDATE,'--','api','functions','shared','package.json','package-lock.json','app/package.json','web/package.json','api/package.json','docs/releases')
+ git('diff','--exit-code','HEAD',CANDIDATE,'--','package.json','package-lock.json','app/package.json','web/package.json','api/package.json')
+ check(existsSync(join(ROOT,'node_modules/.bin/wrangler')),'dependencias bloqueadas o ausentes')
+ if(offline){console.log(JSON.stringify({result:'R4_UX_R3_LOCAL_PREPARED',candidate:CANDIDATE,surfaces:prepare()},null,2));return}
+ check(!['CLOUDFLARE_API_TOKEN','CF_API_TOKEN','CLOUDFLARE_API_KEY','CF_API_KEY'].some(k=>process.env[k]),'usar OAuth habitual')
+ check(git('ls-remote','https://github.com/pgcsoluciones/intap-link.git','refs/heads/qa/kawvo-r4-publication-ux-r3-2026-12-05').split(/\s+/)[0]===CANDIDATE,'candidato cambió')
+ check(!existsSync(DIR),'journal Stage existente; reconciliar antes de intentar otra carga')
+ check(Number(execFileSync('df',['-Pk',homedir()],{encoding:'utf8'}).trim().split('\n').pop().trim().split(/\s+/)[3])>=2*1024*1024,'espacio libre inferior a 2 GiB')
+ const ciRun=await verifyCI()
+ const token=auth(),before=await live(token)
+ const previous={}
+ for(const s of surfaces){
+  previous[s.workspace]=await verifySurface(before.proof.pages[s.project].origin,s.route)
+  await verifySurface(s.official,s.route,previous[s.workspace])
+ }
+ mkdirSync(DIR,{recursive:true,mode:0o700})
+ save('baseline.private.json',before)
+ const prepared=prepare()
+ save('prepared.json',{candidate:CANDIDATE,ciRun,prepared})
+ const [appBuild,webBuild]=prepared
+ const app=await stage(auth(),before,appBuild)
+ const web=await stage(auth(),before,webBuild)
+ check(equal(await live(auth()),before),'baseline cambió; conservar Stage sin activar')
+ for(const s of surfaces)await verifySurface(s.official,s.route,previous[s.workspace])
+ const result={result:'R4_UX_R3_STAGE_APP_WEB_PASS',candidate:CANDIDATE,ciRun,app,web,rollback:before.proof,apiRecompiled:false,previewActive:false,productionUnchanged:true,dbWrites:0,authenticatedQA:'PENDING',evidence:DIR}
+ save('stage-pass.json',result)
+ console.log(JSON.stringify(result,null,2))
+}
+main().catch(e=>{const msg=String(e?.message||'');console.error(msg.startsWith('BLOCKED:')?msg:'BLOCKED: '+(e?.code||e?.name||'Error'));console.error('Evidence: '+DIR);process.exitCode=1})
