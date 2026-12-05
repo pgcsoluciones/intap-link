@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { apiGet, apiPut } from '../../../../lib/api'
 import { FreeBackButton, FreeUpgradeCard } from '../FreePanelUi'
@@ -27,6 +27,11 @@ export default function FreeOnboardingContact() {
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
   const [loading, setLoading] = useState(true)
+  const formRef = useRef<HTMLFormElement>(null)
+  const focusContact = shellReturn?.kawvoShellItem === 'contact' || location.state?.fromFreeLegacy === true
+  useEffect(() => {
+    if (!loading && focusContact) formRef.current?.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus()
+  }, [loading, focusContact])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [teamMember, setTeamMember] = useState(false)
@@ -52,11 +57,11 @@ export default function FreeOnboardingContact() {
   }, [])
 
   const canEdit = (field: 'whatsapp' | 'email' | 'phone') => !teamMember || teamPermissions.includes(field)
-  const afterSave=()=>{
+  const returnToPanel=(replace=false)=>{
     if(shellReturn){
       const target=kawvoShellBackTarget(shellReturn)
-      navigate(target.path,{replace:true,state:target.state})
-    }else navigate('/admin/free',{replace:true})
+      navigate(target.path,{replace,state:target.state})
+    }else navigate(location.state?.fromFreeLegacy ? '/admin/free?legacy=1' : '/admin/free',{replace})
   }
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -83,11 +88,11 @@ export default function FreeOnboardingContact() {
       if (editableEmail) body.email = email.trim()
       if (editablePhone && normalizedPhone) body.phone = normalizedPhone
       if (Object.keys(body).length === 0) {
-        afterSave()
+        returnToPanel(true)
         return
       }
       const result: any = await apiPut('/me/contact', body)
-      if (result.ok) afterSave()
+      if (result.ok) returnToPanel(true)
       else setError(result.error || 'No pudimos guardar tus datos.')
     } catch {
       setError('No pudimos conectar. Intenta nuevamente.')
@@ -107,12 +112,12 @@ export default function FreeOnboardingContact() {
   return (
     <main className="min-h-screen bg-[#f7f9fc] px-5 py-5 font-['Inter'] text-slate-950">
       <section className="mx-auto w-full max-w-[430px] py-1">
-        <FreeBackButton onClick={() => navigate('/admin/free')} />
+        <FreeBackButton onClick={() => returnToPanel()} />
         <h1 className="text-[30px] font-black leading-tight tracking-[-0.03em]">Cómo pueden contactarte</h1>
         <p className="mt-2 text-[15px] leading-6 text-slate-500">{teamMember ? `Solo puedes modificar los datos autorizados por ${masterName}.` : 'Actualiza tus datos principales. Los números dominicanos se guardan automáticamente con +1.'}</p>
         {teamMember && <div className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm font-bold text-amber-900">Amarillo: editable · Gris: administrado por Team.</div>}
 
-        <form onSubmit={handleSubmit} className="mt-7 space-y-4 rounded-[28px] border border-slate-200 bg-white p-5 shadow-[0_18px_55px_rgba(15,23,42,0.07)]">
+        <form ref={formRef} onSubmit={handleSubmit} className="mt-7 space-y-4 rounded-[28px] border border-slate-200 bg-white p-5 shadow-[0_18px_55px_rgba(15,23,42,0.07)]">
           {fields.map(({ key, label, value, setValue, placeholder, type }) => {
             const editable = canEdit(key)
             return <label key={key} className={`block rounded-2xl p-3 ${editable ? 'bg-amber-50/50' : 'bg-slate-100'}`}>
@@ -120,11 +125,11 @@ export default function FreeOnboardingContact() {
               <input type={type} value={value} onChange={(e) => setValue(e.target.value)} disabled={!editable} placeholder={placeholder} className="mt-2 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3.5 text-sm font-semibold outline-none focus:border-cyan-400 disabled:bg-slate-100 disabled:text-slate-400" />
             </label>
           })}
-          {error && <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-600">{error}</p>}
+          {error && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-600">{error}</p>}
           <button type="submit" disabled={saving} className="mt-2 w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-extrabold text-white transition hover:bg-slate-800 disabled:opacity-35">{saving ? 'Guardando…' : 'Guardar cambios'}</button>
         </form>
         {!teamMember && <div className="mt-5"><FreeUpgradeCard compact /></div>}
-        <div className="mt-4"><FreeBackButton onClick={() => navigate('/admin/free')} /></div>
+        <div className="mt-4"><FreeBackButton onClick={() => returnToPanel()} /></div>
       </section>
     </main>
   )

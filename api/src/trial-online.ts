@@ -1,3 +1,4 @@
+import { confirmedIdentity } from './activation-confirmation'
 import { requireSuperAdmin } from './lib/admin-auth'
 import { cookieNames } from './lib/cookies'
 import { TRIAL_MASTER } from './trial-profiles'
@@ -172,6 +173,13 @@ export function registerTrialOnlineRoutes(app:any){
     if(leadToken&&!lead)return c.json({ok:false,error:'El enlace de activación ya no es válido. Vuelve a iniciar desde la solicitud de prueba.',code:'trial_lead_invalid'},410)
     if(lead?.linked_user_id&&String(lead.linked_user_id)!==userId)return c.json({ok:false,error:'Esta solicitud ya fue vinculada a otra cuenta.',code:'trial_lead_already_linked'},409)
 
+    const user=await c.env.DB.prepare('SELECT email FROM users WHERE id=? LIMIT 1').bind(userId).first()
+    const authEmail=normalizeEmail((user as any)?.email)
+    if(!confirmedIdentity(body,authEmail))return c.json({ok:false,error:'Confirma el correo de tu sesión antes de activar.',code:'trial_confirmation_required'},403)
+    const registrationEmail=normalizeEmail(lead?.email)
+    if(lead&&registrationEmail&&authEmail!==registrationEmail){
+      return c.json({ok:false,error:'Para activar esta presentación debes iniciar sesión con el mismo correo que usaste en el formulario de registro.',code:'trial_email_mismatch'},409)
+    }
     const existing=await c.env.DB.prepare('SELECT * FROM trial_profiles WHERE owner_user_id=? ORDER BY created_at DESC LIMIT 1').bind(userId).first()
     if(existing){
       if(lead && (!lead.linked_user_id || String(lead.linked_user_id)===userId)){
@@ -181,20 +189,15 @@ export function registerTrialOnlineRoutes(app:any){
       return c.json({ok:true,data:output(existing),reused:true})
     }
 
-    const user=await c.env.DB.prepare('SELECT email FROM users WHERE id=? LIMIT 1').bind(userId).first()
-    const authEmail=normalizeEmail((user as any)?.email||body?.email)
-    const registrationEmail=normalizeEmail(lead?.email)
-    if(lead&&registrationEmail&&authEmail!==registrationEmail){
-      return c.json({ok:false,error:'Para activar esta presentación debes iniciar sesión con el mismo correo que usaste en el formulario de registro.',code:'trial_email_mismatch'},409)
-    }
     const prospectName=str(lead?.name||body?.name,120)
     const prospectPhone=normalizePhone(lead?.phone||body?.phone||body?.whatsapp)
     const prospectEmail=normalizeEmail(lead?.email||body?.email||authEmail)
     const prospectSector=str(lead?.sector||body?.sector,120)
     const conflict=await identityConflict(c.env,userId,authEmail,prospectPhone)
     if(conflict){
-      const previous=await c.env.DB.prepare('SELECT * FROM trial_profiles WHERE id=? LIMIT 1').bind(String((conflict as any).trial_id||'')).first()
-      return c.json({ok:false,error:'Esta identidad ya utilizó una prueba gratuita de KawLink.',code:'trial_already_used',data:previous?output(previous):null},409)
+      // An identity collision (including a supplied phone) is not authority to
+      // read the previous owner's private snapshot or account identifiers.
+      return c.json({ok:false,error:'Esta identidad ya utilizó una prueba gratuita de KawLink.',code:'trial_already_used'},409)
     }
 
     const id=crypto.randomUUID()

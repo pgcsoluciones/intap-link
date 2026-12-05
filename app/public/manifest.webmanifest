@@ -3,7 +3,7 @@
   "short_name": "Kawvo",
   "description": "Accede a tu panel Kawvo y a tu perfil público desde un solo lugar.",
   "id": "/admin/free/home",
-  "start_url": "/admin/free/home?source=pwa",
+  "start_url": "/admin/home?source=pwa",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0F5FF7",
@@ -27,12 +27,12 @@
     {
       "name": "Mi panel",
       "short_name": "Panel",
-      "url": "/admin/free"
+      "url": "/admin/home?source=pwa"
     },
     {
       "name": "Inicio Kawvo",
       "short_name": "Inicio",
-      "url": "/admin/free/home?source=pwa"
+      "url": "/admin/home?source=pwa"
     }
   ]
 }
