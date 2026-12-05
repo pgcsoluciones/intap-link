@@ -1,6 +1,6 @@
 // Build and stage the pinned App and Web in their Preview Pages projects.
-import {execFile,execFileSync} from 'node:child_process'
-import {existsSync,mkdirSync,readFileSync,writeFileSync,symlinkSync,mkdtempSync} from 'node:fs'
+import {execFile,execFileSync,spawnSync} from 'node:child_process'
+import {closeSync,openSync,existsSync,mkdirSync,readFileSync,writeFileSync,symlinkSync,mkdtempSync} from 'node:fs'
 import {homedir,tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
@@ -18,7 +18,8 @@ const BASE='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT
 const ROOT=process.cwd()
 const offline=process.argv[2]==='--prepare-local'
 const diagnostic=process.argv[2]==='--diagnostico'
-const reconcile=process.argv[2]==='AUTORIZO RECONCILIAR Y COMPLETAR STAGE R4 UX R3 PREVIEW'
+const recoverWeb=process.argv[2]==='AUTORIZO RECUPERAR SOLO WEB R4 UX R3 PREVIEW'
+const reconcile=recoverWeb||process.argv[2]==='AUTORIZO RECONCILIAR Y COMPLETAR STAGE R4 UX R3 PREVIEW'
 const resume=reconcile||process.argv[2]==='AUTORIZO CONTINUAR STAGE R4 UX R3 PREVIEW'
 const DIR=offline?mkdtempSync(join(tmpdir(),'kawvo-r3-local-')):join(homedir(),'intap-release-logs','r4-ux-r3-preview-stage-'+CANDIDATE.slice(0,12))
 const PROD_PAGES={'intap-web2':'166657db-e27e-4a5b-9396-1232aa4d0fd0','intap-link':'f4c4990d-98ed-42a3-a989-cd082a7168f4'}
@@ -233,7 +234,7 @@ function saveUploaded(verified){
  if(hasJournal(receipt))check(equal(load(receipt),verified),'recibo de carga distinto: '+verified.workspace)
  else save(receipt,verified)
 }
-async function reconcileSurface(get,prepared,readBytes=bytes){
+async function reconcileSurface(get,prepared,readBytes=bytes,allowWebRecovery=false){
  const {workspace,project}=prepared
  const attempt=workspace+'-attempt.json'
  if(hasJournal(attempt))check(equal(load(attempt),attemptRecord(prepared)),'intento local distinto: '+workspace)
@@ -245,10 +246,42 @@ async function reconcileSurface(get,prepared,readBytes=bytes){
  }))
  check(rows.length<=1,'hay más de un deployment en la rama: '+project)
  if(rows.length===1)return verifyDeployment(get,prepared,rows[0].id,readBytes)
+ if(started&&allowWebRecovery&&workspace==='web'){
+  webRecoveryEligible(prepared)
+  checkNoWebUploadProcess()
+  return null
+ }
  check(!started,'intento local sin deployment visible para '+workspace+'; conservar el journal y revisar el log privado')
  return null
 }
-async function stage(token,before,prepared){
+const recoveryAttempt='web-recovery-attempt.json'
+const recoveryLog='web-recovery-deploy.private.log'
+function webRecoveryEligible(prepared){
+ check(prepared.workspace==='web'&&prepared.project==='intap-link','recuperación limitada a Web')
+ check(hasJournal('web-attempt.json')&&equal(load('web-attempt.json'),attemptRecord(prepared)),'intento original de Web no acreditado')
+ check(!['web-uploaded.json','web-deploy.private.log',recoveryAttempt,recoveryLog,'stage-pass.json'].some(hasJournal),'hay nueva evidencia de Web; reconciliar antes de otra carga')
+}
+function checkNoWebUploadProcess(){
+ let processes
+ try{processes=execFileSync('/bin/ps',['-ax','-o','command='],{encoding:'utf8',stdio:['ignore','pipe','pipe']})}
+ catch{throw Error('BLOCKED: no se pudo comprobar si Wrangler sigue ejecutándose')}
+ check(!processes.split('\n').some(line=>/\bwrangler\b/i.test(line)&&/\bpages\s+deploy\b/i.test(line)&&(/\bweb\/dist\b/.test(line)||/--project-name(?:=|\s+)intap-link(?:\s|$)/.test(line))),'ya hay una carga de Web en ejecución')
+}
+function deployRecovery(args,prepared){
+ checkNoWebUploadProcess()
+ webRecoveryEligible(prepared)
+ save(recoveryAttempt,attemptRecord(prepared))
+ const log=openSync(join(DIR,recoveryLog),'wx',0o600)
+ let result
+ try{
+  result=spawnSync(join(ROOT,'node_modules/.bin/wrangler'),args,{
+   cwd:SOURCE,env:ENV,stdio:['ignore',log,log],timeout:900000,
+  })
+ }finally{closeSync(log)}
+ const detail=Number.isInteger(result.status)?'salida '+result.status:result.signal||result.error?.code||'estado desconocido'
+ check(!result.error&&result.status===0,'Wrangler Web recuperación ('+detail+'); consultar '+recoveryLog)
+}
+async function stage(token,before,prepared,recover=false){
  const {workspace,project}=prepared
  const get=p=>request(token,'GET',p)
  const config=await get('/pages/projects/'+project)
@@ -256,8 +289,12 @@ async function stage(token,before,prepared){
  const deployments=()=>listBranchDeployments(get,project)
  check((await deployments()).length===0,'rama Stage ya usada: '+project)
  check(equal(await live(auth()),before),'baseline cambió antes de cargar '+workspace)
- save(workspace+'-attempt.json',attemptRecord(prepared))
- command(join(ROOT,'node_modules/.bin/wrangler'),['pages','deploy',workspace+'/dist','--project-name',project,'--branch',BRANCH,'--commit-hash',CANDIDATE,'--commit-dirty=false'],SOURCE,workspace+'-deploy.private.log')
+ const args=['pages','deploy',workspace+'/dist','--project-name',project,'--branch',BRANCH,'--commit-hash',CANDIDATE,'--commit-dirty=false']
+ if(recover)deployRecovery(args,prepared)
+ else{
+  save(workspace+'-attempt.json',attemptRecord(prepared))
+  command(join(ROOT,'node_modules/.bin/wrangler'),args,SOURCE,workspace+'-deploy.private.log')
+ }
  const deployment=await readback(async()=>{
   const rows=await deployments()
   check(rows.length===1,'deployment ambiguo o aún no visible: '+project)
@@ -287,7 +324,7 @@ function verifyGitScope(){
 }
 function journalSummary(){
  return surfaces.map(({workspace})=>{
-  const log=workspace+'-deploy.private.log'
+  const log=workspace==='web'&&hasJournal(recoveryLog)?recoveryLog:workspace+'-deploy.private.log'
   const raw=hasJournal(log)?readFileSync(join(DIR,log),'utf8'):''
   return {
    workspace,attempt:hasJournal(workspace+'-attempt.json'),
@@ -370,10 +407,11 @@ async function main(){
  if(reconcile){
   prepared=readPrepared(ciRun)
   const get=p=>request(token,'GET',p)
-  const inventory=await Promise.allSettled(prepared.map(build=>reconcileSurface(get,build)))
+  const inventory=await Promise.allSettled(prepared.map(build=>reconcileSurface(get,build,bytes,recoverWeb)))
   for(const outcome of inventory)if(outcome.status==='rejected')throw outcome.reason
   existing.push(...inventory.map(outcome=>outcome.value))
   check(!hasJournal('stage-pass.json')||existing.every(Boolean),'recibo Stage sin ambos deployments acreditados')
+  if(recoverWeb)check(existing[0]?.deployment==='9cbed209-87d0-4afa-8e31-1ad1d6be6f13','deployment verificado de App distinto')
  }
  const before=await live(token)
  const previous={}
@@ -393,7 +431,7 @@ async function main(){
  }
  const [appBuild,webBuild]=prepared
  const app=existing[0]||await stage(auth(),before,appBuild)
- const web=existing[1]||await stage(auth(),before,webBuild)
+ const web=existing[1]||await stage(auth(),before,webBuild,recoverWeb)
  check(equal(await live(auth()),before),'baseline cambió; conservar Stage sin activar')
  for(const s of surfaces)await verifySurface(s.official,s.route,previous[s.workspace])
  const result={result:'R4_UX_R3_STAGE_APP_WEB_PASS',candidate:CANDIDATE,ciRun,app,web,rollback:before.proof,apiRecompiled:false,previewActive:false,productionUnchanged:true,dbWrites:0,authenticatedQA:'PENDING',evidence:DIR}
