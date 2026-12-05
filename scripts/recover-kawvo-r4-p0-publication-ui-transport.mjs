@@ -6,6 +6,7 @@ import {homedir,tmpdir} from 'node:os'
 import {join,basename} from 'node:path'
 import {createHash} from 'node:crypto'
 import {createRequire} from 'node:module'
+import {pathToFileURL} from 'node:url'
 
 process.umask(0o077)
 const CANDIDATE='246f600203745766c3cd57e25b659b1f56e18478'
@@ -42,7 +43,7 @@ function auth(){
   return 'Bearer '+token
 }
 async function request(token,method,path,payload){return method==='GET'?retry(()=>requestOnce(token,method,path,payload)):requestOnce(token,method,path,payload)}
-async function requestOnce(token,method,path,payload){
+export async function requestOnce(token,method,path,payload,transport=execFileSync){
  if(method==='POST'){
   check(path==='/workers/workers/'+WORKER+'/versions?deploy=false'&&payload,'POST fuera de alcance');
   const {mkdtempSync,rmSync}=await import('node:fs');
@@ -53,7 +54,7 @@ async function requestOnce(token,method,path,payload){
    writeFileSync(body,JSON.stringify(payload),{mode:0o600,flag:'wx'});
    writeFileSync(headers,'Authorization: '+token+'\nContent-Type: application/json\n',{mode:0o600,flag:'wx'});
    let out;
-   try{out=execFileSync('/usr/bin/curl',['--disable','--http1.1','--proto','=https','--silent','--show-error','--connect-timeout','20','--max-time','120','--retry','0','--request','POST','--header','@'+headers,'--data-binary','@'+body,'--write-out','\n%{http_code}',BASE+path],{encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:32*1024*1024});}
+   try{out=transport('/usr/bin/curl',['--disable','--http1.1','--proto','=https','--silent','--show-error','--connect-timeout','20','--max-time','120','--retry','0','--request','POST','--header','@'+headers,'--data-binary','@'+body,'--write-out','\n%{http_code}',BASE+path],{encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:32*1024*1024});}
    catch{throw Error('BLOCKED: transporte ambiguo; no repetir')}
    const i=out.lastIndexOf('\n'),status=Number(out.slice(i+1));
    const j=JSON.parse(out.slice(0,i));
@@ -240,4 +241,4 @@ async function main(){
  await active(token,ACTIVE);await protectedProduction(token,baseline)
  console.log(JSON.stringify({result:'R4_P0_TRANSPORT_INACTIVE_PASS',...info,version:id,activated:false,productionUnchanged:true}))
 }
-main().catch(e=>{const msg=String(e?.message||'');console.error(msg.startsWith('BLOCKED:')?msg:'BLOCKED: '+(e?.code||e?.name||'Error'));process.exitCode=1})
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(e=>{const msg=String(e?.message||'');console.error(msg.startsWith('BLOCKED:')?msg:'BLOCKED: '+(e?.code||e?.name||'Error'));process.exitCode=1})
