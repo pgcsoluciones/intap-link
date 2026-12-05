@@ -1,5 +1,5 @@
 // Build and stage the pinned App and Web in their Preview Pages projects.
-import {execFileSync} from 'node:child_process'
+import {execFile,execFileSync} from 'node:child_process'
 import {existsSync,mkdirSync,readFileSync,writeFileSync,symlinkSync,mkdtempSync} from 'node:fs'
 import {homedir,tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -42,14 +42,47 @@ function readWranglerSession(){
   check(token,'sesión sin token legible después de whoami')
   return 'Bearer '+token
 }
+function curlRead(url,{token,transport=execFile}={}){
+ const target=new URL(url)
+ check(target.protocol==='https:'&&!target.username&&!target.password,'URL HTTPS inválida para lectura')
+ check(!token||(target.origin==='https://api.cloudflare.com'&&!/[\r\n]/.test(token)),'cabecera OAuth inválida para lectura')
+ const args=[
+  '--disable','--ipv4','--http1.1','--proto','=https','--silent','--show-error',
+  '--connect-timeout','15','--max-time','40','--retry','0','--request','GET',
+  '--header','Cache-Control: no-cache',
+  ...(token?['--header','@-']:[]),'--write-out','\n%{http_code}','--',target.href,
+ ]
+ return new Promise((resolve,reject)=>{
+  const child=transport('/usr/bin/curl',args,{encoding:'buffer',maxBuffer:32*1024*1024,timeout:45000},(error,stdout)=>{
+   if(error){
+    const detail=Number.isInteger(error.code)?'código '+error.code:error.killed?'tiempo agotado':'error de ejecución'
+    reject(Error('BLOCKED: lectura curl '+target.hostname+' ('+detail+')'))
+    return
+   }
+   const separator=stdout.lastIndexOf(10)
+   const status=stdout.subarray(separator+1).toString('ascii')
+   if(separator<0||!/^\d{3}$/.test(status)){
+    reject(Error('BLOCKED: respuesta curl no acreditada de '+target.hostname))
+    return
+   }
+   resolve({status:Number(status),body:stdout.subarray(0,separator)})
+  })
+  child.stdin.on('error',()=>{})
+  child.stdin.end(token?'Authorization: '+token+'\n':undefined)
+ })
+}
 async function request(token,method,path,payload){return readback(()=>requestOnce(token,method,path,payload))}
 async function requestOnce(token,method,path,payload){
-  check(method==='GET'&&!payload,'solo GET Cloudflare API; Stage App por Wrangler')
-  let res=await fetch(BASE+path,{method,headers:{Authorization:token,...(payload?{'Content-Type':'application/json'}:{})},body:payload?JSON.stringify(payload):undefined,redirect:'error',signal:AbortSignal.timeout(method==='GET'?30000:120000)})
-  if(!diagnostic&&method==='GET'&&res.status===401&&!process.env.CLOUDFLARE_API_TOKEN){await res.arrayBuffer();res=await fetch(BASE+path,{method:'GET',headers:{Authorization:auth()},redirect:'error',signal:AbortSignal.timeout(30000)})}
-  const j=await res.json().catch(()=>null)
-  check(res.ok&&j?.success===true,method+' '+path+' HTTP '+res.status+' codes '+(j?.errors||[]).map(e=>e.code).join(','))
-  return j.result
+ check(method==='GET'&&!payload&&path.startsWith('/'),'solo GET Cloudflare API; Stage por Wrangler')
+ let reply=await curlRead(BASE+path,{token})
+ if(!diagnostic&&reply.status===401&&!process.env.CLOUDFLARE_API_TOKEN){
+  reply=await curlRead(BASE+path,{token:auth()})
+ }
+ let json
+ try{json=JSON.parse(reply.body.toString('utf8'))}catch{}
+ const codes=Array.isArray(json?.errors)?json.errors.map(e=>String(e.code)).filter(code=>/^\d{1,12}$/.test(code)):[]
+ check(reply.status>=200&&reply.status<300&&json?.success===true,method+' '+path+' HTTP '+reply.status+' codes '+codes.join(','))
+ return json.result
 }
 async function live(token){
   const get=p=>request(token,'GET',p)
@@ -88,18 +121,22 @@ function command(bin,args,cwd,log){
  try{const out=execFileSync(bin,args,{cwd,env:ENV,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:32*1024*1024,timeout:900000});writeFileSync(join(DIR,log),out,{mode:0o600,flag:'wx'});return out}
  catch(e){if(!existsSync(join(DIR,log)))writeFileSync(join(DIR,log),String(e.stdout||'')+String(e.stderr||''),{mode:0o600,flag:'wx'});throw Error('BLOCKED: '+log+'; conservar evidencia, no repetir upload ambiguo')}
 }
-async function bytes(url){const r=await fetch(url,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000)});check(r.ok,'HTTP '+r.status+' '+url);return Buffer.from(await r.arrayBuffer())}
+async function bytes(url){
+ const reply=await curlRead(url)
+ check(reply.status>=200&&reply.status<300,'HTTP '+reply.status+' '+url)
+ return reply.body
+}
 async function readback(fn){let last;for(let i=0;i<5;i++){try{return await fn()}catch(e){last=e;if(i<4)await new Promise(r=>setTimeout(r,3000*(i+1)))}}throw last}
 const entry=x=>x.toString().match(/\/assets\/index-[A-Za-z0-9_-]+\.js/)?.[0]
 const surfaces=[
  {workspace:'app',project:'intap-web2',route:'/admin/login',official:'https://app.preview.intaprd.com'},
  {workspace:'web',project:'intap-link',route:'/trial',official:'https://preview.intaprd.com'},
 ]
-async function verifySurface(origin,route,expected){
+async function verifySurface(origin,route,expected,readBytes=bytes){
  return readback(async()=>{
-  const current=entry(await bytes(origin+route))
+  const current=entry(await readBytes(origin+route))
   check(current&&(!expected||current===expected.entry),'entry de Pages distinto: '+origin)
-  const digest=sha(await bytes(origin+current))
+  const digest=sha(await readBytes(origin+current))
   check(!expected||digest===expected.sha256,'bundle de Pages distinto: '+origin)
   return {entry:current,sha256:digest}
  })
@@ -139,14 +176,17 @@ function requireNoUploadAttempt(){
  ])
  check(![...journals,'stage-pass.json'].some(name=>existsSync(join(DIR,name))),'ya existe un intento de carga; reconciliar antes de continuar')
 }
-function reusePrepared(before,ciRun){
+function readPrepared(ciRun){
  check(existsSync(DIR),'journal de preparación ausente')
- check(equal(load('baseline.private.json'),before),'baseline remota distinta del journal')
  const receipt=load('prepared.json')
  check(receipt.candidate===CANDIDATE&&receipt.ciRun===ciRun,'candidato o CI del journal distintos')
  const prepared=surfaces.map(inspectBuild)
  check(equal(receipt.prepared,prepared),'artefactos preparados distintos del journal')
  return prepared
+}
+function reusePrepared(before,ciRun){
+ check(equal(load('baseline.private.json'),before),'baseline remota distinta del journal')
+ return readPrepared(ciRun)
 }
 async function listBranchDeployments(get,project){
  const perPage=10
@@ -175,7 +215,7 @@ async function verifyCI(){
 }
 const hasJournal=name=>existsSync(join(DIR,name))
 const attemptRecord=prepared=>({candidate:CANDIDATE,branch:BRANCH,...prepared})
-async function verifyDeployment(get,prepared,id){
+async function verifyDeployment(get,prepared,id,readBytes=bytes){
  const {workspace,project,route}=prepared
  check(/^[0-9a-f-]{36}$/.test(id),'identificador de deployment inválido: '+project)
  const d=await get('/pages/projects/'+project+'/deployments/'+id)
@@ -184,8 +224,8 @@ async function verifyDeployment(get,prepared,id){
  const verified={...prepared,deployment:id,origin:d.url}
  const receipt=workspace+'-uploaded.json'
  if(hasJournal(receipt))check(equal(load(receipt),verified),'recibo de carga distinto: '+workspace)
- await verifySurface(d.url,route,prepared)
- if(prepared.trial)await readback(async()=>check(sha(await bytes(d.url+prepared.trial.entry))===prepared.trial.sha256,'chunk Trial distinto'))
+ await verifySurface(d.url,route,prepared,readBytes)
+ if(prepared.trial)await readback(async()=>check(sha(await readBytes(d.url+prepared.trial.entry))===prepared.trial.sha256,'chunk Trial distinto'))
  return verified
 }
 function saveUploaded(verified){
@@ -193,7 +233,7 @@ function saveUploaded(verified){
  if(hasJournal(receipt))check(equal(load(receipt),verified),'recibo de carga distinto: '+verified.workspace)
  else save(receipt,verified)
 }
-async function reconcileSurface(get,prepared){
+async function reconcileSurface(get,prepared,readBytes=bytes){
  const {workspace,project}=prepared
  const attempt=workspace+'-attempt.json'
  if(hasJournal(attempt))check(equal(load(attempt),attemptRecord(prepared)),'intento local distinto: '+workspace)
@@ -204,7 +244,7 @@ async function reconcileSurface(get,prepared){
   deployments:rows.map(row=>({id:row.id,status:row.latest_stage?.status,commit:row.deployment_trigger?.metadata?.commit_hash})),
  }))
  check(rows.length<=1,'hay más de un deployment en la rama: '+project)
- if(rows.length===1)return verifyDeployment(get,prepared,rows[0].id)
+ if(rows.length===1)return verifyDeployment(get,prepared,rows[0].id,readBytes)
  check(!started,'intento local sin deployment visible para '+workspace+'; conservar el journal y revisar el log privado')
  return null
 }
@@ -324,15 +364,26 @@ async function main(){
  if(!resume)check(!existsSync(DIR),'journal Stage existente; usar continuación solo si aún no hubo cargas')
  check(Number(execFileSync('df',['-Pk',homedir()],{encoding:'utf8'}).trim().split('\n').pop().trim().split(/\s+/)[3])>=2*1024*1024,'espacio libre inferior a 2 GiB')
  const ciRun=await verifyCI()
- const token=auth(),before=await live(token)
- const previous={}
- for(const s of surfaces){
-  previous[s.workspace]=await verifySurface(before.proof.pages[s.project].origin,s.route)
-  await verifySurface(s.official,s.route,previous[s.workspace])
- }
+ const token=auth()
+ const existing=[]
  let prepared
+ if(reconcile){
+  prepared=readPrepared(ciRun)
+  const get=p=>request(token,'GET',p)
+  const inventory=await Promise.allSettled(prepared.map(build=>reconcileSurface(get,build)))
+  for(const outcome of inventory)if(outcome.status==='rejected')throw outcome.reason
+  existing.push(...inventory.map(outcome=>outcome.value))
+  check(!hasJournal('stage-pass.json')||existing.every(Boolean),'recibo Stage sin ambos deployments acreditados')
+ }
+ const before=await live(token)
+ const previous={}
+ for(const surface of surfaces){
+  previous[surface.workspace]=await verifySurface(before.proof.pages[surface.project].origin,surface.route)
+  await verifySurface(surface.official,surface.route,previous[surface.workspace])
+ }
  if(resume){
   prepared=reusePrepared(before,ciRun)
+  for(const verified of existing)if(verified)saveUploaded(verified)
   console.log('PASS: preparación anterior verificada; App y Web se reutilizan.')
  }else{
   mkdirSync(DIR,{recursive:true,mode:0o700})
@@ -341,15 +392,6 @@ async function main(){
   save('prepared.json',{candidate:CANDIDATE,ciRun,prepared})
  }
  const [appBuild,webBuild]=prepared
- const existing=[]
- if(reconcile){
-  const get=p=>request(token,'GET',p)
-  const inventory=await Promise.allSettled(prepared.map(build=>reconcileSurface(get,build)))
-  for(const outcome of inventory)if(outcome.status==='rejected')throw outcome.reason
-  existing.push(...inventory.map(outcome=>outcome.value))
-  check(!hasJournal('stage-pass.json')||existing.every(Boolean),'recibo Stage sin ambos deployments acreditados')
-  for(const verified of existing)if(verified)saveUploaded(verified)
- }
  const app=existing[0]||await stage(auth(),before,appBuild)
  const web=existing[1]||await stage(auth(),before,webBuild)
  check(equal(await live(auth()),before),'baseline cambió; conservar Stage sin activar')
