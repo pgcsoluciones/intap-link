@@ -1,0 +1,17 @@
+name: R4 UX R2 diagnostic
+on:
+  push:
+    branches:
+      - ops/kawvo-r4-ux-r2-stage-2026-12-05
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check scripts/retry-kawvo-r4-ux-r2-diagnostic.mjs
+      - run: node scripts/test-r4-ux-r2-diagnostic.mjs
