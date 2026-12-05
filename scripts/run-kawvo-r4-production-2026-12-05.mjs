@@ -18,7 +18,7 @@ const DB='3a2d724d-5938-4777-a63e-423bb41862c0'
 const AGENTS_DB='93c7f5d9-7c44-454b-9e62-073322127c46'
 const WORKER='intap-api'
 const LAYERS=[
- {project:'intap-link',key:'web',target:'f4c4990d-98ed-42a3-a989-cd082a7168f4',host:'https://intaprd.com',route:'/novi'},
+ {project:'intap-link',key:'web',target:'f4c4990d-98ed-42a3-a989-cd082a7168f4',host:'https://intaprd.com',route:'/'},
  {project:'intap-web2',key:'app',target:'166657db-e27e-4a5b-9396-1232aa4d0fd0',host:'https://app.intaprd.com',route:'/admin/login'}
 ]
 const SQL_FILES=[
@@ -75,15 +75,13 @@ const ordered=v=>[...v.bindings].sort((a,b)=>a.name.localeCompare(b.name))
 export function payload(v,modules){
  validateActive(v)
  need(modules.length===1&&modules[0].name===v.main_module,'módulo nuevo inesperado')
- const out={main_module:modules[0].name,bindings:v.bindings.map(({name})=>({name,type:'inherit',version_id:ACTIVE})),annotations:{'workers/tag':'KAWVO-R4-'+MAIN.slice(0,12),'workers/message':'Approved exact main '+MAIN+'; inherited production bindings; inactive staging'}}
+ const out={main_module:modules[0].name,modules,bindings:v.bindings.map(({name})=>({name,type:'inherit',version_id:ACTIVE})),annotations:{'workers/tag':'KAWVO-R4-'+MAIN.slice(0,12),'workers/message':'Approved exact main '+MAIN+'; inherited production bindings; inactive staging'}}
  for(const k of RUNTIME)if(v[k]!=null)out[k]=structuredClone(v[k])
- const form=new FormData()
- form.set('metadata',JSON.stringify(out))
- for(const m of modules)form.set(m.name,new Blob([Buffer.from(m.content_base64,'base64')],{type:m.content_type||'application/javascript+module'}),m.name)
- return form
+ return out
 }
 export function verifyVersion(old,v,modules){
  need(v.id!==ACTIVE&&/^[a-f0-9-]{36}$/.test(v.id||''),'version Stage inválida')
+ need(v.annotations?.['workers/tag']==='KAWVO-R4-'+MAIN.slice(0,12),'tag Stage distinto')
  need(v.main_module===modules[0].name&&v.modules?.length===modules.length,'módulos Stage distintos')
  need(modules.every(m=>v.modules.some(n=>m.name===n.name&&Buffer.from(m.content_base64,'base64').equals(Buffer.from(n.content_base64,'base64')))),'bytes Stage distintos')
  need(same(ordered(old),ordered(v)),'bindings Stage distintos')
@@ -91,7 +89,7 @@ export function verifyVersion(old,v,modules){
 }
 export function validatePages(p,d,layer,id,commit){
  need(p.name===layer.project&&p.production_branch==='main','proyecto Pages incorrecto')
- need(p.source==null||p.source?.config?.production_deployments_enabled===false,'auto deploy Pages activo')
+ need(p.source?.config?.production_deployments_enabled===false,'auto deploy Pages activo')
  need(d.id===id&&d.environment==='production'&&d.latest_stage?.status==='success'&&d.deployment_trigger?.metadata?.branch==='main','target Pages no recuperable/main')
  need(!commit||d.deployment_trigger.metadata.commit_hash===commit,'SHA Pages distinto')
  need(d.uses_functions===true,'Functions no acreditadas')
@@ -118,7 +116,7 @@ const deploymentsPath='/workers/scripts/'+WORKER+'/deployments'
 const projectPath=l=>'/pages/projects/'+l.project
 function activeTraffic(r,id){
  const d=r?.deployments?.[0]
- need(d?.versions?.length===1&&d.versions[0].version_id===id&&Number(d.versions[0].percentage)===100,'tráfico Worker cambió')
+ need(typeof d?.id==='string'&&d.id.length>0&&d?.versions?.length===1&&d.versions[0].version_id===id&&Number(d.versions[0].percentage)===100,'tráfico Worker cambió')
  return {id:d.id,versions:d.versions}
 }
 async function baseline(cf){
@@ -129,7 +127,9 @@ async function baseline(cf){
   const p=await cf(projectPath(l)),d=await cf(projectPath(l)+'/deployments/'+l.target)
   need(p.canonical_deployment?.id===l.target,'Pages producción cambió: '+l.project)
   const origin=validatePages(p,d,l,l.target)
-  pages[l.key]={id:d.id,origin,commit:d.deployment_trigger.metadata.commit_hash}
+  const a=entry(curl(l.host+l.route).toString()),b=entry(curl(origin+l.route).toString())
+  const hash=sha(curl(l.host+a));need(a===b&&hash===sha(curl(origin+b)),'bundle baseline distinto: '+l.key)
+  pages[l.key]={id:d.id,origin,commit:d.deployment_trigger.metadata.commit_hash,entry:a,bundleSha256:hash}
  }
  return {traffic,v,pages}
 }
@@ -176,6 +176,7 @@ async function prepare(cf){
  if(existsSync(join(folder,'prepared.json'))){const p=json(join(folder,'prepared.json'));localPrepCheck(p);return p}
  need(!existsSync(source),'preparación incompleta; no sobrescribir')
  const b=await baseline(cf)
+ await migrationPreflight(cf)
  save('baseline.private.json',b)
  need(statfsSync(logs).bavail*statfsSync(logs).bsize>=10*1024**3,'espacio disponible inferior a 10 GiB')
  need(git('status','--porcelain')==='','checkout original con cambios; no modificar')
@@ -220,7 +221,7 @@ async function query(cf,sql){
  const r=await cf('/d1/database/'+DB+'/query','POST',{sql})
  need(r?.length===1&&r[0].success===true&&Array.isArray(r[0].results),'D1 SELECT incompleto')
  const m=r[0].meta||{}
- need(m.changed_db===false&&Number(m.rows_written)===0&&Number(m.changes)===0,'D1 SELECT reportó escritura')
+ need(m.changed_db===false&&Number(m.rows_written||0)===0&&Number(m.changes||0)===0,'D1 SELECT reportó escritura')
  return r[0].results
 }
 const byName=rows=>Object.fromEntries(rows.map(r=>[r.type+':'+r.name,r]))
@@ -266,8 +267,9 @@ async function deploy(cf,prep){
  need(same(b.traffic,previous.traffic)&&same(b.pages,previous.pages)&&same(ordered(old),ordered(previous.v)),'baseline cambió después del build')
  await migrationPreflight(cf)
  marker('api-stage',{inheritFrom:ACTIVE})
- const posted=await cf('/workers/workers/'+WORKER+'/versions?bindings_inherit=strict','POST',payload(old,modules))
+ const posted=await cf('/workers/workers/'+WORKER+'/versions?deploy=false','POST',payload(old,modules))
  need(/^[a-f0-9-]{36}$/.test(posted?.id||''),'upload API ambiguo')
+ save('api-stage-id.json',{version:posted.id,main:MAIN})
  const staged=await cf(versionPath(posted.id));verifyVersion(old,staged,modules)
  need(same(b.traffic,activeTraffic(await cf(deploymentsPath),ACTIVE)),'tráfico cambió durante Stage')
  save('api-stage-pass.json',{version:staged.id,main:MAIN})
@@ -296,14 +298,24 @@ async function deploy(cf,prep){
   let result
   for(let i=0;i<12;i++){
    try{
-    const now=await cf(projectPath(l)),d=now.canonical_deployment
-    need(d?.url&&new URL(d.url).origin===origins[0],'propagación Pages pendiente')
-    const origin=validatePages(now,d,l,d.id,MAIN)
+    const now=await cf(projectPath(l)),candidate=now.canonical_deployment
+    need(candidate?.url&&new URL(candidate.url).origin===origins[0],'propagación Pages pendiente')
+    const d=await cf(projectPath(l)+'/deployments/'+candidate.id)
+    const origin=validatePages(now,d,l,candidate.id,MAIN)
     result={id:d.id,origin,bundleSha256:await compareBundle(l,origin)};break
    }catch(e){if(i===11)throw e;await new Promise(r=>setTimeout(r,5000))}
   }
   save(l.key+'-pass.json',result)
   console.log(l.key.toUpperCase()+'_PRODUCTION_PASS',result.id,result.origin)
+ }
+ for(const l of LAYERS){
+  const p=await cf(projectPath(l)),receipt=json(join(folder,l.key+'-pass.json'))
+  need(p.canonical_deployment?.id===receipt.id,'Pages cambió después de publicar: '+l.key)
+  need(await compareBundle(l,receipt.origin)===receipt.bundleSha256,'bundle final distinto: '+l.key)
+ }
+ activeTraffic(await cf(deploymentsPath),staged.id)
+ for(const url of ['https://intaprd.com/novi','https://intaprd.com/sitemap.xml','https://intaprd.com/api/v1/public/profiles/novi']){
+  need(curl(url).length>0,'smoke público vacío')
  }
  save('deploy-pass.json',{main:MAIN,api:staged.id,web:json(join(folder,'web-pass.json')),app:json(join(folder,'app-pass.json')),qa:'PENDING authenticated and SEO/GEO postrelease'})
  console.log('DEPLOY_PASS; QA PRODUCTIVO PENDIENTE')
