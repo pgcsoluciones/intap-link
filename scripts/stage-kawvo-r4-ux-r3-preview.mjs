@@ -17,11 +17,12 @@ const ACCOUNT='adf4d5ebb625fed2c32e38cef57a6319'
 const BASE='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT
 const ROOT=process.cwd()
 const offline=process.argv[2]==='--prepare-local'
+const linuxWeb=process.argv[2]==='--stage-web-linux'
 const diagnostic=process.argv[2]==='--diagnostico'
 const recoverWeb=process.argv[2]==='AUTORIZO RECUPERAR SOLO WEB R4 UX R3 PREVIEW'
 const reconcile=recoverWeb||process.argv[2]==='AUTORIZO RECONCILIAR Y COMPLETAR STAGE R4 UX R3 PREVIEW'
 const resume=reconcile||process.argv[2]==='AUTORIZO CONTINUAR STAGE R4 UX R3 PREVIEW'
-const DIR=offline?mkdtempSync(join(tmpdir(),'kawvo-r3-local-')):join(homedir(),'intap-release-logs','r4-ux-r3-preview-stage-'+CANDIDATE.slice(0,12))
+const DIR=offline||linuxWeb?mkdtempSync(join(tmpdir(),'kawvo-r3-local-')):join(homedir(),'intap-release-logs','r4-ux-r3-preview-stage-'+CANDIDATE.slice(0,12))
 const PROD_PAGES={'intap-web2':'166657db-e27e-4a5b-9396-1232aa4d0fd0','intap-link':'f4c4990d-98ed-42a3-a989-cd082a7168f4'}
 const PREVIEW_PAGES={'intap-web2':'9f94271e-f5a6-41c2-b722-e3633f1da01a','intap-link':'07aa15e6-637f-4fe5-a7da-b63b766601e3'}
 const check=(ok,msg)=>{if(!ok)throw Error('BLOCKED: '+msg)}
@@ -142,14 +143,14 @@ async function verifySurface(origin,route,expected,readBytes=bytes){
   return {entry:current,sha256:digest}
  })
 }
-function prepare(){
+function prepare(targets=surfaces){
  mkdirSync(SOURCE,{mode:0o700})
  execFileSync('tar',['-x','-C',SOURCE],{input:execFileSync('git',['archive',CANDIDATE],{cwd:ROOT,maxBuffer:256*1024*1024}),stdio:['pipe','pipe','pipe']})
  for(const rel of ['node_modules','app/node_modules','api/node_modules','web/node_modules']){
   if(existsSync(join(ROOT,rel)))symlinkSync(join(ROOT,rel),join(SOURCE,rel),'dir')
  }
  const wrangler=join(ROOT,'node_modules/.bin/wrangler')
- return surfaces.map(s=>{
+ return targets.map(s=>{
   const {workspace}=s
   command('npm',['run','build:preview','-w',workspace],SOURCE,workspace+'-build.private.log')
   const bundle=join(DIR,workspace+'-functions.bundle')
@@ -390,6 +391,35 @@ async function diagnose(){
  })
 }
 
+async function stageWebOnLinux(){
+ check(process.platform==='linux'&&process.env.GITHUB_ACTIONS==='true'&&process.env.GITHUB_REPOSITORY==='pgcsoluciones/intap-link'&&process.env.GITHUB_REF==='refs/heads/ops/kawvo-r4-ux-r3-web-stage-linux'&&process.env.GITHUB_RUN_ATTEMPT==='1','runner o intento de GitHub Actions fuera del alcance')
+ check(process.env.CLOUDFLARE_API_TOKEN&&process.env.CLOUDFLARE_ACCOUNT_ID===ACCOUNT,'credencial o cuenta Cloudflare no acreditada')
+ verifyGitScope()
+ check(git('rev-parse','HEAD')===CANDIDATE,'checkout candidato distinto')
+ const ciRun=await verifyCI()
+ const token=auth(),get=path=>request(token,'GET',path)
+ const before=await live(token)
+ const [appSurface,webSurface]=surfaces
+ const appBuild={...appSurface,entry:'/assets/index-D_cDTOmj.js',sha256:'2495ec5e9b1e79df5a657ec3ab1e692e0cb4f204e0333dda98ffc833647d4a84',functionsSha256:'0f19cbf751159d7576a897cca90778e25a33876edbf7725d1220bd37d180f4c6',trial:null}
+ const [app]=await Promise.all([
+  verifyDeployment(get,appBuild,'9cbed209-87d0-4afa-8e31-1ad1d6be6f13'),
+  verifySurface(webSurface.official,webSurface.route,await verifySurface(before.proof.pages[webSurface.project].origin,webSurface.route)),
+ ])
+ console.log('PASS: App verificada y baseline de Preview confirmada. Preparando Web.')
+ const [webBuild]=prepare([webSurface])
+ check(webBuild.sha256==='083efaad130123c7e9c5792b9bfa5448d92bf272a1936c02260b30e4cfc5b2a6'&&webBuild.trial.sha256==='fbee0f2ff1010ed65548079ea1f0d8e74eaf867047b1467cc9a7bbeabe9458c2','build Linux no coincide con el candidato Web preparado')
+ const rows=await listBranchDeployments(get,webSurface.project)
+ check(rows.length<=1,'inventario Web ambiguo')
+ console.log(rows.length===1?'Verificando el deployment registrado de Web.':'Inventario Web vacío. Iniciando una carga en Preview.')
+ const web=rows.length===1?await verifyDeployment(get,webBuild,rows[0].id):await stage(token,before,webBuild)
+ check(equal(await live(token),before),'baseline cambió durante Stage Web')
+ for(const surface of surfaces){
+  await verifySurface(surface.official,surface.route,await verifySurface(before.proof.pages[surface.project].origin,surface.route))
+ }
+ const result={result:'R4_UX_R3_STAGE_APP_WEB_PASS',candidate:CANDIDATE,ciRun,app,web,rollback:before.proof,apiRecompiled:false,previewActive:false,productionUnchanged:true,dbWrites:0,authenticatedQA:'PENDING',evidence:'https://github.com/pgcsoluciones/intap-link/actions/runs/'+process.env.GITHUB_RUN_ID}
+ save('stage-pass.json',result)
+ console.log(JSON.stringify(result,null,2))
+}
 async function main(){
  check(process.argv.length===3&&(offline||resume||process.argv[2]==='AUTORIZO STAGE R4 UX R3 PREVIEW'),'autorización Stage requerida')
  verifyGitScope()
@@ -439,9 +469,10 @@ async function main(){
  else save('stage-pass.json',result)
  console.log(JSON.stringify(result,null,2))
 }
-const run=diagnostic&&process.argv.length===3?diagnose:main
+const run=diagnostic&&process.argv.length===3?diagnose:linuxWeb&&process.argv.length===3?stageWebOnLinux:main
 run().catch(error=>{
  console.error('BLOCKED: '+JSON.stringify(safeFailure(error)))
+ if(linuxWeb)try{console.error(JSON.stringify(journalSummary()))}catch{}
  console.error('Evidence: '+DIR)
  process.exitCode=1
 })
