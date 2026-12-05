@@ -17,10 +17,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=critical
+      - run: node scripts/test-kawvo-r4-reviews-core.mjs
+      - run: node scripts/test-kawvo-r4-google-search.mjs
+      - run: node scripts/test-kawvo-r4-reviews-integration.mjs
+      - run: node scripts/test-kawvo-r4-sponsored-reviews.mjs
+      - run: node scripts/test-sponsor-private-whatsapp.mjs
+      - run: node scripts/test-sponsor-identity-entry.mjs
+      - run: node scripts/test-kawvo-r4-review-placement.mjs
+      - run: node scripts/test-sponsored-g4-shell-gate.mjs
+      - run: bash -n scripts/apply-kawvo-r4-preview-schema.sh
       - run: node scripts/test-kawmed-isolation-contract.mjs
       - run: node scripts/test-kawmed-web-preview-route-contract.mjs
       - run: node scripts/test-kawmed-code-accordion-contract.mjs
       - run: node scripts/test-intapcard-active-account-contract.mjs
+      - run: node scripts/test-sponsored-claim-authority.mjs
+      - run: node scripts/test-activation-link-first.mjs
+      - run: node scripts/test-p0-activation-confirmation.mjs
+      - run: node scripts/test-p0-home-entry.mjs
+      - run: node scripts/test-r4-p0-ux-continuity.mjs
+      - run: node scripts/test-p0-master-inspection.mjs
       - run: node scripts/test-intapcard-multiaccount-contract.mjs
       - run: node scripts/test-intapcard-kawmed-integrated-contract.mjs
       - run: bash -n scripts/run-production-intapcard-kawmed-2026-10-25.sh
@@ -29,6 +44,8 @@ jobs:
       - run: node scripts/test-ai-profile-assistant-contract.mjs
       - run: npx esbuild api/src/preview-free-entry.ts --bundle --platform=node --format=esm --target=node20 --external:cloudflare:* --outfile=/tmp/kawvo-ai-api.mjs
       - run: node scripts/test-ai-profile-assistant-integration.mjs
+      - run: node scripts/test-p0-worker-negative.mjs
+      - run: node scripts/test-sponsored-publication-readiness.mjs
       - run: node --check scripts/promote-kawvo-g8-1-official-preview.mjs
       - run: node --check scripts/recover-kawvo-g8-1-official-preview.mjs
       - run: node scripts/test-kawvo-g8-1-social-share-header.mjs

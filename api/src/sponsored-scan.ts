@@ -1,3 +1,5 @@
+import { confirmedIdentity } from './activation-confirmation'
+import { sponsoredClaimAuthority } from './sponsored-claim-authority'
 import app from './index'
 import { cookieNames, isPreviewEnvironment } from './lib/cookies'
 import { ensureSponsorOwnerProfileBase } from './sponsored-owner-profile-seed'
@@ -39,21 +41,21 @@ app.post('/api/v1/public/artifacts/scan/status',async(c:any,next:any)=>{
       return c.json({ok:true,state:'sponsored_master_login',artifact,sponsor,message:'Este es el llavero Master del patrocinador. Inicia sesión con el correo registrado para activarlo.',manage_url:null,login_url:`${configuredAppUrl(c)}/admin/sponsor/entry?public_code=${encodeURIComponent(publicCode)}`})
     }
 
+    if(Number((row as any).sponsor_is_active)!==1||['revoked','suspended'].includes(artifactStatus)||String((row as any).sponsor_artifact_status)==='inactive')
+      return c.json({ok:true,state:'blocked',artifact,sponsor,message:'Este Master no está disponible.'})
+    const entryUrl=`${configuredAppUrl(c)}/admin/sponsor/entry?public_code=${encodeURIComponent(publicCode)}`
     if(!sponsorMembership){
-      const user=await c.env.DB.prepare(`SELECT email FROM users WHERE id=? LIMIT 1`).bind(currentUserId).first()
+      const user=await c.env.DB.prepare('SELECT email FROM users WHERE id=? LIMIT 1').bind(currentUserId).first()
       const accountEmail=String((user as any)?.email||'').trim().toLowerCase()
       const registeredEmail=String((row as any).sponsor_contact_email||'').trim().toLowerCase()
-      if(!registeredEmail||!accountEmail||registeredEmail!==accountEmail){
-        return c.json({ok:true,state:'sponsored_master_login',artifact,sponsor,message:'Este Master debe activarse con el mismo correo registrado por Super Admin para el patrocinador.',manage_url:null,login_url:`${configuredAppUrl(c)}/admin/sponsor/entry?public_code=${encodeURIComponent(publicCode)}`})
-      }
-      await c.env.DB.prepare(`INSERT INTO sponsor_members (sponsor_id,user_id,role,status) VALUES (?,?,'owner','active') ON CONFLICT(sponsor_id,user_id) DO UPDATE SET role='owner',status='active'`).bind(sponsorId,currentUserId).run()
-      sponsorMembership={role:'owner'}
+      const eligible=Boolean(registeredEmail&&accountEmail&&registeredEmail===accountEmail)
+      return c.json({ok:true,state:'sponsored_master_login',artifact,sponsor,confirmation_required:eligible,message:eligible?'Confirma tu correo para activar este Master.':'Este Master debe activarse con el correo registrado por Super Admin.',manage_url:null,login_url:entryUrl})
     }
-
     const role=String((sponsorMembership as any)?.role||'viewer')
     if(role==='owner'){
-      const profile=await ensureSponsorOwnerProfileBase(c,sponsorId,currentUserId)
-      return c.json({ok:true,state:'sponsored_master',artifact,sponsor,message:'Master reconocido. Tu presentación patrocinada está lista en borrador.',profile:{username:(profile as any)?.username||null,status:(profile as any)?.status||'draft'},manage_url:`${configuredAppUrl(c)}/admin/sponsored?sponsor_master=1`,sponsor_panel_url:`${configuredAppUrl(c)}/admin/sponsor`})
+      const profile=await c.env.DB.prepare("SELECT id,username,status FROM sponsored_profiles WHERE sponsor_id=? AND user_id=? AND profile_role='sponsor_owner' LIMIT 1").bind(sponsorId,currentUserId).first()
+      if(!profile)return c.json({ok:true,state:'sponsored_master_login',artifact,sponsor,confirmation_required:true,message:'Confirma tu correo para preparar tu presentación Master.',manage_url:null,login_url:entryUrl})
+      return c.json({ok:true,state:'sponsored_master',artifact,sponsor,message:'Master reconocido.',profile:{username:(profile as any)?.username||null,status:(profile as any)?.status||'draft'},manage_url:`${configuredAppUrl(c)}/admin/sponsored?sponsor_master=1`,sponsor_panel_url:`${configuredAppUrl(c)}/admin/sponsor`})
     }
     return c.json({ok:true,state:'sponsored_master',artifact,sponsor,message:`Este es el llavero Master · código ${publicCode}.`,manage_url:`${configuredAppUrl(c)}/admin/sponsor?master=${encodeURIComponent(publicCode)}`,login_url:null})
   }
@@ -92,6 +94,42 @@ app.post('/api/v1/public/artifacts/scan/status',async(c:any,next:any)=>{
   const activation=await c.env.DB.prepare(`SELECT id FROM artifact_activation_codes WHERE artifact_id=? AND status='active' AND (expires_at IS NULL OR expires_at>datetime('now')) ORDER BY created_at DESC,id DESC LIMIT 1`).bind(artifactId).first()
   if(!activation)return c.json({ok:true,state:'not_ready',artifact,sponsor,message:'Este producto patrocinado todavía no está habilitado para activación.'})
   return c.json({ok:true,state:'sponsored_pending_activation',artifact,sponsor,message:'Impulsamos tu crecimiento digital. Activa ahora tu llavero y personaliza tu presentación.',next_url:`${configuredAppUrl(c)}/admin/sponsored/activate?public_code=${encodeURIComponent(publicCode)}`})
+})
+
+/** Only an explicit authenticated action may grant a new Master membership. */
+app.post('/api/v1/me/sponsored/master-claim',async(c:any)=>{
+  const userId=await sessionUserId(c)
+  if(!userId)return c.json({ok:false,error:'Unauthorized'},401)
+  const body=await c.req.json().catch(()=>({}))
+  const code=String(body?.public_code||'').trim().toUpperCase()
+  if(!/^[A-Z2-9]{8,24}$/.test(code))return c.json({ok:false,error:'Enlace Master inválido.'},422)
+  const user=await c.env.DB.prepare('SELECT email FROM users WHERE id=? LIMIT 1').bind(userId).first()
+  const email=String((user as any)?.email||'').trim().toLowerCase()
+  if(!confirmedIdentity(body,email))return c.json({ok:false,error:'El correo confirmado no coincide con la sesión.'},403)
+  const master=await c.env.DB.prepare(`SELECT sa.sponsor_id,st.contact_email FROM sponsor_artifacts sa JOIN intap_artifacts a ON a.id=sa.artifact_id JOIN sponsor_tenants st ON st.id=sa.sponsor_id
+    WHERE a.public_code=? AND sa.artifact_role='master' AND st.is_active=1 AND sa.status<>'inactive' AND a.status NOT IN ('revoked','suspended') LIMIT 1`).bind(code).first()
+  if(!master)return c.json({ok:false,error:'Master no disponible.'},409)
+  const sponsorId=String((master as any).sponsor_id||'')
+  const membership=await c.env.DB.prepare("SELECT role,status FROM sponsor_members WHERE sponsor_id=? AND user_id=? LIMIT 1").bind(sponsorId,userId).first()
+  const multi=await sponsoredMultiProfileAccess(c,userId)
+  if(membership){
+    if((membership as any).role!=='owner'||(membership as any).status!=='active')return c.json({ok:false,error:'Tu membresía no autoriza activar este Master.'},403)
+  }else{
+    const authority=await sponsoredClaimAuthority(c,userId,body,multi)
+    if(!authority.ok)return c.json({ok:false,error:authority.error,code:authority.code},authority.status as 403|409|422)
+    if(String((master as any).contact_email||'').trim().toLowerCase()!==email)return c.json({ok:false,error:'Utiliza el correo registrado para este patrocinador.'},403)
+    // No replacement of an existing owner; validate current tenant/email/device again in the write.
+    await c.env.DB.prepare(`INSERT INTO sponsor_members(sponsor_id,user_id,role,status)
+      SELECT ?,?,'owner','active' WHERE NOT EXISTS(SELECT 1 FROM sponsor_members WHERE sponsor_id=? AND role='owner' AND status='active')
+      AND EXISTS(SELECT 1 FROM sponsor_tenants st JOIN sponsor_artifacts sa ON sa.sponsor_id=st.id JOIN intap_artifacts a ON a.id=sa.artifact_id
+        WHERE st.id=? AND st.is_active=1 AND LOWER(TRIM(st.contact_email))=? AND a.public_code=? AND sa.artifact_role='master' AND sa.status<>'inactive' AND a.status NOT IN ('revoked','suspended'))
+      ON CONFLICT(sponsor_id,user_id) DO NOTHING`).bind(sponsorId,userId,sponsorId,sponsorId,email,code).run()
+  }
+  const owner=await c.env.DB.prepare("SELECT 1 FROM sponsor_members WHERE sponsor_id=? AND user_id=? AND role='owner' AND status='active' LIMIT 1").bind(sponsorId,userId).first()
+  if(!owner)return c.json({ok:false,error:'No se pudo acreditar la propiedad del Master. Contacta a Super Admin.'},409)
+  const profile=await ensureSponsorOwnerProfileBase(c,sponsorId,userId)
+  if(!profile)return c.json({ok:false,error:'No se pudo preparar el perfil Master. Verifica tu acceso antes de reintentar.'},409)
+  return c.json({ok:true,data:{next_url:multi?'/admin/accounts':'/admin/sponsor'}},201)
 })
 
 export default app

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { apiGet, apiPost } from '../../lib/api'
+import {sponsoredContinuationCode,sponsoredContinuationPath} from '../../lib/sponsored-activation-continuation'
 
 type Mode = 'login' | 'register'
 const SCAN_PUBLIC_CODE_KEY = 'kawvo_scan_public_code'
@@ -33,8 +34,9 @@ export default function AdminLogin() {
   const storedTeamCode = String(sessionStorage.getItem(TEAM_CODE_KEY) || localStorage.getItem(TEAM_CODE_KEY) || '').trim().toUpperCase()
   const storedSponsorMasterCode = String(sessionStorage.getItem(SPONSOR_MASTER_CODE_KEY) || localStorage.getItem(SPONSOR_MASTER_CODE_KEY) || '').trim().toUpperCase()
 
+  const sponsoredCode=searchParams.get('resume')==='sponsored'&&!searchParams.has('activation')&&!searchParams.has('team_code')&&!isDemoInvite?sponsoredContinuationCode(queryScanCode):''
   const explicitTeamFlow = searchParams.get('activation') === 'team' && validProduct(queryScanCode) && validTeam(queryTeamCode)
-  const storedTeamFlow = !searchParams.get('activation') && validProduct(storedScanCode) && validTeam(storedTeamCode)
+  const storedTeamFlow = !sponsoredCode && !searchParams.get('activation') && validProduct(storedScanCode) && validTeam(storedTeamCode)
   const isTeamFlow = explicitTeamFlow || storedTeamFlow
   const scanCode = explicitTeamFlow ? queryScanCode : isTeamFlow ? storedScanCode : queryScanCode
   const teamCode = explicitTeamFlow ? queryTeamCode : isTeamFlow ? storedTeamCode : queryTeamCode
@@ -56,7 +58,7 @@ export default function AdminLogin() {
 
   useEffect(() => {
     if(isDemoInvite){sessionStorage.setItem('kawmed_demo_invite',demoInvite);localStorage.setItem('kawmed_demo_invite',demoInvite);setMode('login')}
-    if (isSponsorMasterResume || isMedicalResume || isMedicalMasterResume) setMode('login')
+    if (sponsoredCode || isSponsorMasterResume || isMedicalResume || isMedicalMasterResume) setMode('login')
     if (!hasProductContext) {
       sessionStorage.removeItem(SCAN_PUBLIC_CODE_KEY)
       localStorage.removeItem(SCAN_PUBLIC_CODE_KEY)
@@ -79,7 +81,7 @@ export default function AdminLogin() {
       return
     }
     setMode(isDraftResume || isSwitchUser ? 'login' : 'register')
-  }, [hasProductContext, isDraftResume, isSponsorMasterResume, isMedicalResume, isMedicalMasterResume, isSwitchUser, isTeamFlow, scanCode, teamCode, validProductCode])
+  }, [sponsoredCode, hasProductContext, isDraftResume, isSponsorMasterResume, isMedicalResume, isMedicalMasterResume, isSwitchUser, isTeamFlow, scanCode, teamCode, validProductCode])
 
   const persistAuthMode = (nextMode: Mode) => {
     sessionStorage.setItem('kawvo_auth_mode', nextMode)
@@ -92,7 +94,7 @@ export default function AdminLogin() {
     setLoading(true)
     try {
       if (mode === 'login' && loginMethod === 'password' && !hasProductContext) {
-        if (email.trim().toLowerCase() === 'intapcard@gmail.com') {
+        if (!sponsoredCode && email.trim().toLowerCase() === 'intapcard@gmail.com') {
           const claim:any = await apiPost('/auth/free-demo-v2-claim/login', { email, password }).catch(() => ({ ok:false, code:'not_claim' }))
           if (claim?.ok) {
             window.location.assign(String(claim.data?.next_url || '/claim/free-demo'))
@@ -102,7 +104,7 @@ export default function AdminLogin() {
         const json: any = await apiPost('/auth/password/login', { email, password })
         if (json.ok) {
           persistAuthMode(mode)
-          if(isDemoInvite){window.location.assign('/admin/medical/demo/'+demoInvite)} else if (isMedicalResume || isMedicalMasterResume) {
+          if(sponsoredCode){window.location.assign(sponsoredContinuationPath(sponsoredCode))} else if(isDemoInvite){window.location.assign('/admin/medical/demo/'+demoInvite)} else if (isMedicalResume || isMedicalMasterResume) {
             if(isMedicalResume){sessionStorage.removeItem('kawvo_kawmed_claim_resume');localStorage.removeItem('kawvo_kawmed_claim_resume')}
             if(isMedicalMasterResume){sessionStorage.removeItem('kawvo_kawmed_master_resume');localStorage.removeItem('kawvo_kawmed_master_resume')}
             window.location.assign(isMedicalResume?'/claim/kawmed?code='+encodeURIComponent(medCode):'/claim/kawmed-master?code='+encodeURIComponent(medMasterCode))
@@ -116,7 +118,7 @@ export default function AdminLogin() {
           setError(json.error || 'Correo o contraseña incorrectos.')
         }
       } else {
-        const json: any = await apiPost('/auth/magic-link/start', { email, mode, ...(isDemoInvite ? {demo_invite:demoInvite} : {}) })
+        const json: any = await apiPost('/auth/magic-link/start', { email, mode, ...(isDemoInvite ? {demo_invite:demoInvite} : {}), ...(sponsoredCode?{sponsored_code:sponsoredCode}:{}) })
         if (json.ok) {
           sessionStorage.setItem('magic_link_email', email)
           persistAuthMode(mode)
@@ -124,7 +126,7 @@ export default function AdminLogin() {
             sessionStorage.setItem('kawvo_team_resume_url', teamResumeUrl)
             localStorage.setItem('kawvo_team_resume_url', teamResumeUrl)
           }
-          navigate('/admin/check-email')
+          navigate('/admin/check-email'+(sponsoredCode?'?resume=sponsored&public_code='+encodeURIComponent(sponsoredCode):''))
         } else {
           setError(json.error || 'Error al enviar el enlace')
         }
@@ -173,17 +175,17 @@ export default function AdminLogin() {
       sessionStorage.setItem('kawvo_team_resume_url', teamResumeUrl)
       localStorage.setItem('kawvo_team_resume_url', teamResumeUrl)
     }
-    window.location.href = '/api/v1/auth/google/start'
+    window.location.href = '/api/v1/auth/google/start'+(sponsoredCode?'?sponsored_code='+encodeURIComponent(sponsoredCode):'')
   }
 
   const isRegister = mode === 'register'
 
   return (
-    <main className="min-h-screen bg-[#f7f9fc] px-5 py-8 font-['Inter'] text-slate-950">
+    <main className="min-h-screen bg-[#f7f9fc] px-5 py-8 font-['Inter',sans-serif] text-slate-950">
       <section className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-[430px] flex-col justify-center">
         <div className="mb-7 text-center">
           <p className="text-[11px] font-black uppercase tracking-[0.22em] text-cyan-600">KAWVO LINK</p>
-          <h1 className="mt-3 text-[30px] font-black leading-tight tracking-[-0.04em]">{isDemoInvite?'Acceso invitado a KawMed':isMedicalResume||isMedicalMasterResume ? 'Verifica tu cuenta KawMed' : isSponsorMasterResume ? 'Accede como patrocinador' : isTeamFlow ? 'Confirma tu acceso' : isDraftResume ? 'Continúa tu perfil' : isSwitchUser ? 'Continúa con otra cuenta' : isScanFlow ? 'Activa tu producto' : isRegister ? 'Crea tu acceso' : 'Bienvenido de nuevo'}</h1>
+          <h1 className="mt-3 text-[30px] font-black leading-tight tracking-[-0.04em]">{sponsoredCode?'Continúa la activación':isDemoInvite?'Acceso invitado a KawMed':isMedicalResume||isMedicalMasterResume ? 'Verifica tu cuenta KawMed' : isSponsorMasterResume ? 'Accede como patrocinador' : isTeamFlow ? 'Confirma tu acceso' : isDraftResume ? 'Continúa tu perfil' : isSwitchUser ? 'Continúa con otra cuenta' : isScanFlow ? 'Activa tu producto' : isRegister ? 'Crea tu acceso' : 'Bienvenido de nuevo'}</h1>
           <p className="mx-auto mt-2 max-w-sm text-[15px] leading-6 text-slate-500">
             {isDemoInvite?'Inicia sesión con el correo al que llegó la invitación. Entrarás como administrador invitado al perfil KawMed que te han compartido.' : isMedicalResume||isMedicalMasterResume
               ? 'Accede o regístrate con el correo que deseas vincular a KawMed. Después confirmaremos la cuenta antes de activar el código.'

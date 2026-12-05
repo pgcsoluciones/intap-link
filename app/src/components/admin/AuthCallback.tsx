@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { API_BASE, apiGet } from '../../lib/api'
+import {sponsoredContinuationPath,sponsoredContinuationLogin} from '../../lib/sponsored-activation-continuation'
 
 const SCAN_PUBLIC_CODE_KEY = 'kawvo_scan_public_code'
 const TEAM_CODE_KEY = 'kawvo_team_join_code'
@@ -61,6 +62,9 @@ export default function AuthCallback() {
           navigate(String(json.data?.next_url || '/admin/free/credentials?claimed=1'), { replace: true })
           return
         }
+
+        const sponsoredPath=!authFlow?sponsoredContinuationPath(searchParams.get('sponsored_code')):''
+        if(sponsoredPath){navigate(sponsoredPath,{replace:true});return}
 
         const demoInvite=String(searchParams.get('demo_invite')||sessionStorage.getItem('kawmed_demo_invite')||localStorage.getItem('kawmed_demo_invite')||'')
         if(/^(?:[a-f0-9]{64}|i-[a-f0-9-]{36})$/.test(demoInvite)){
@@ -134,7 +138,7 @@ export default function AuthCallback() {
   }, [navigate, searchParams])
 
   return (
-    <main className="min-h-screen bg-[#f7f9fc] px-5 py-8 font-['Inter'] text-slate-950">
+    <main className="min-h-screen bg-[#f7f9fc] px-5 py-8 font-['Inter',sans-serif] text-slate-950">
       <section className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-[430px] flex-col items-center justify-center text-center">
         <div className="w-full rounded-[28px] border border-slate-200 bg-white p-6 shadow-[0_18px_55px_rgba(15,23,42,0.08)]">
           {error ? (
@@ -142,7 +146,7 @@ export default function AuthCallback() {
               <p className="text-[11px] font-black uppercase tracking-[0.22em] text-rose-500">KAWVO LINK</p>
               <h1 className="mt-3 text-xl font-black">No pudimos abrir este enlace</h1>
               <p className="mt-2 text-sm leading-6 text-slate-500">{error}</p>
-              <a href={searchParams.get('flow')==='trial'?'/trial/login'+(searchParams.get('lead_token')?'?lead_token='+encodeURIComponent(searchParams.get('lead_token')||''):''):'/admin/login'} className="mt-5 inline-flex rounded-2xl bg-slate-950 px-5 py-3 text-sm font-extrabold text-white">Solicitar nuevo acceso</a>
+              <a href={searchParams.get('flow')==='trial'?'/trial/login'+(searchParams.get('lead_token')?'?lead_token='+encodeURIComponent(searchParams.get('lead_token')||''):''):!searchParams.get('flow')&&searchParams.get('sponsored_code')?sponsoredContinuationLogin(searchParams.get('sponsored_code')):'/admin/login'} className="mt-5 inline-flex rounded-2xl bg-slate-950 px-5 py-3 text-sm font-extrabold text-white">Solicitar nuevo acceso</a>
             </>
           ) : (
             <>

@@ -1,4 +1,6 @@
 import { readIntapSelection, matchesActiveIntapTab } from './intap-active-account'
+import { registerLinkReviewRoutes } from './reviews/link-adapter'
+import { registerSponsoredReviewRoutes } from './reviews/sponsored-adapter'
 import { registerMedicalProfileRoutes } from './routes/medical-profile'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
@@ -141,6 +143,8 @@ const enforceIntapMedicalSelection=async(c:any,next:any)=>{
 app.use('/api/v1/me/medical-profile',enforceIntapMedicalSelection)
 app.use('/api/v1/me/medical-profile/*',enforceIntapMedicalSelection)
 const enforceIntapSponsoredSelection=async(c:any,next:any)=>{
+  // New claims authenticate and verify identity in the canonical handler. They do not edit an existing account.
+  if(c.req.method==='POST'&&String(c.req.path||'')==='/api/v1/me/sponsored-profile/claim')return next()
   // Public owner controls authenticate then verify the exact public username in D1.
   if(String(c.req.path||'').endsWith('/appointments/public-context'))return next()
   const raw=parseCookie(String(c.req.header('Cookie')||''),cookieNames(c.env).session)
@@ -409,6 +413,7 @@ app.post('/api/v1/auth/magic-link/start', async (c) => {
   const authFlow = body?.flow === 'trial' ? 'trial' : body?.flow === 'free_demo_claim' ? 'free_demo_claim' : ''
   const leadToken = authFlow === 'trial' && /^[a-f0-9]{64}$/i.test(String(body?.lead_token||'')) ? String(body.lead_token) : ''
   const demoInvite = /^(?:[a-f0-9]{64}|i-[a-f0-9-]{36})$/i.test(String(body?.demo_invite||'')) ? String(body.demo_invite).toLowerCase() : ''
+  const sponsoredCode = !authFlow&&!demoInvite&&/^[A-Z2-9]{8,24}$/.test(String(body?.sponsored_code||''))?String(body.sponsored_code):''
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return c.json({ ok: false, error: 'Email inválido' }, 400)
 
@@ -452,7 +457,7 @@ app.post('/api/v1/auth/magic-link/start', async (c) => {
   // El callback se construye desde APP_URL server-side: producción usa
   // app.intaprd.com y Preview usa app.preview.intaprd.com.
   const appUrl = configuredAppUrl(c)
-  const magicLink = `${appUrl}/auth/callback?token=${rawToken}${authFlow ? `&flow=${encodeURIComponent(authFlow)}` : ''}${leadToken ? `&lead_token=${encodeURIComponent(leadToken)}` : ''}${demoInvite ? `&demo_invite=${encodeURIComponent(demoInvite)}` : ''}`
+  const magicLink = `${appUrl}/auth/callback?token=${rawToken}${authFlow ? `&flow=${encodeURIComponent(authFlow)}` : ''}${leadToken ? `&lead_token=${encodeURIComponent(leadToken)}` : ''}${demoInvite ? `&demo_invite=${encodeURIComponent(demoInvite)}` : ''}${sponsoredCode?`&sponsored_code=${encodeURIComponent(sponsoredCode)}`:''}`
   const resendKey = (c.env as any).RESEND_API_KEY
   const resendFrom = (c.env as any).RESEND_FROM
 
@@ -527,6 +532,7 @@ app.get('/api/v1/auth/google/start', async (c) => {
   const state = generateToken(16)
   const authFlow = c.req.query('flow') === 'trial' ? 'trial' : c.req.query('flow') === 'free_demo_claim' ? 'free_demo_claim' : ''
   const leadToken = authFlow === 'trial' && /^[a-f0-9]{64}$/i.test(String(c.req.query('lead_token')||'')) ? String(c.req.query('lead_token')) : ''
+  const sponsoredCode = !authFlow&&/^[A-Z2-9]{8,24}$/.test(String(c.req.query('sponsored_code')||''))?String(c.req.query('sponsored_code')):''
   if (authFlow === 'free_demo_claim' && !(await getActiveFreeDemoClaim(c)))
     return c.redirect(`${configuredAppUrl(c)}/claim/free-demo?error=claim_expired`)
   const apiUrl = new URL(c.req.url).origin
@@ -548,6 +554,7 @@ app.get('/api/v1/auth/google/start', async (c) => {
     'Set-Cookie',
     buildScopedCookie(c.env, configuredAppUrl(c), cookieNames(c.env).oauthState, state, 600, '/api/v1/auth/google'),
   )
+  headers.append('Set-Cookie',buildScopedCookie(c.env,configuredAppUrl(c),'kawvo_sponsored_oauth_code',sponsoredCode,sponsoredCode?600:0,'/api/v1/auth/google'))
   if (authFlow === 'trial') {
     headers.append('Set-Cookie', buildScopedCookie(c.env, configuredAppUrl(c), 'kawvo_trial_oauth_flow', 'trial', 600, '/api/v1/auth/google'))
     if (leadToken) headers.append('Set-Cookie', buildScopedCookie(c.env, configuredAppUrl(c), 'kawvo_trial_lead_token', leadToken, 600, '/api/v1/auth/google'))
@@ -568,6 +575,8 @@ app.get('/api/v1/auth/google/callback', async (c) => {
   const claimFlow = parseCookie(cookieHeader, 'kawvo_free_demo_claim_oauth_flow') === 'free_demo_claim'
   const authFlow = trialFlow ? 'trial' : claimFlow ? 'free_demo_claim' : ''
   const trialLeadToken = authFlow === 'trial' ? String(parseCookie(cookieHeader, 'kawvo_trial_lead_token')||'') : ''
+  const sponsoredCode=String(parseCookie(cookieHeader,'kawvo_sponsored_oauth_code')||'')
+  const sponsoredPath=!authFlow&&/^[A-Z2-9]{8,24}$/.test(sponsoredCode)?'/admin/sponsored/activate?public_code='+encodeURIComponent(sponsoredCode):''
   const loginPath = authFlow === 'trial' ? '/trial/login' : authFlow === 'free_demo_claim' ? '/claim/free-demo' : '/admin/login'
 
   if (oauthError || !code)
@@ -677,11 +686,12 @@ app.get('/api/v1/auth/google/callback', async (c) => {
 
   const headers = new Headers()
   const resumeActivation = await hasPendingActivationIntent(c)
-  headers.set('Location', `${appUrl}${authFlow === 'trial' ? `/trial/activate${/^[a-f0-9]{64}$/i.test(trialLeadToken)?`?lead_token=${encodeURIComponent(trialLeadToken)}`:''}` : authFlow === 'free_demo_claim' ? '/admin/free/credentials?claimed=1' : resumeActivation ? '/admin/artifacts/activate' : '/admin'}`)
+  headers.set('Location', `${appUrl}${authFlow === 'trial' ? `/trial/activate${/^[a-f0-9]{64}$/i.test(trialLeadToken)?`?lead_token=${encodeURIComponent(trialLeadToken)}`:''}` : authFlow === 'free_demo_claim' ? '/admin/free/credentials?claimed=1' : sponsoredPath || (resumeActivation ? '/admin/artifacts/activate' : '/admin')}`)
   headers.append('Set-Cookie', sessionCookie)
   headers.append('Set-Cookie', clearState)
   headers.append('Set-Cookie', clearTrialFlow)
   headers.append('Set-Cookie', clearTrialLead)
+  headers.append('Set-Cookie',buildScopedCookie(c.env,appUrl,'kawvo_sponsored_oauth_code','',0,'/api/v1/auth/google'))
   headers.append('Set-Cookie', clearClaimFlow)
   if (authFlow === 'free_demo_claim') headers.append('Set-Cookie', clearClaimCookie)
   return new Response(null, { status: 302, headers })
@@ -788,69 +798,9 @@ app.post('/api/v1/public/artifacts/identify', async (c) => {
 
 // Public preflight. It reveals only product type and a stable public code;
 // it never returns ownership, profile, hashes, or the activation secret.
-app.post('/api/v1/public/artifacts/activation/inspect', async (c) => {
-  let body: any
-  try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
-
-  const activationCode = normalizeActivationCode(body?.activation_code)
-  if (!isActivationCodeShape(activationCode)) {
-    return c.json({ ok: false, error: 'Código de activación inválido.' }, 400)
-  }
-
-  const codeHash = await hashActivationCode(activationCode)
-  const row = await c.env.DB.prepare(
-    `SELECT ac.status as code_status, ac.expires_at,
-            a.public_code, a.product_type, a.status as artifact_status
-       FROM artifact_activation_codes ac
-       JOIN intap_artifacts a ON a.id = ac.artifact_id
-      WHERE ac.activation_code_hash = ? LIMIT 1`
-  ).bind(codeHash).first()
-
-  if (!row) return c.json({ ok: false, error: 'Código de activación inválido.' }, 404)
-  const codeStatus = String((row as any).code_status || '')
-  const expired = !!(row as any).expires_at && new Date(String((row as any).expires_at) + 'Z').getTime() <= Date.now()
-  if (codeStatus !== 'active' || expired) {
-    return c.json({ ok: false, error: activationErrorMessage(expired ? 'revoked' : codeStatus) }, 409)
-  }
-  if (!['available', 'unassigned'].includes(String((row as any).artifact_status))) {
-    return c.json({ ok: false, error: 'Este producto ya no está disponible para activación.' }, 409)
-  }
-
-  const intentToken = generateToken(32)
-  const intentHash = await sha256Hex(intentToken)
-  const intentId = crypto.randomUUID()
-  try {
-    const intentResult = await c.env.DB.prepare(
-      `INSERT INTO artifact_activation_intents
-        (id, intent_hash, artifact_id, activation_code_id, status, expires_at, created_at)
-       SELECT ?, ?, ac.artifact_id, ac.id, 'active', datetime('now', '+15 minutes'), datetime('now')
-         FROM artifact_activation_codes ac
-         JOIN intap_artifacts a ON a.id = ac.artifact_id
-        WHERE ac.activation_code_hash = ?
-          AND ac.status = 'active'
-          AND (ac.expires_at IS NULL OR ac.expires_at > datetime('now'))
-          AND a.owner_user_id IS NULL
-          AND a.status IN ('available', 'unassigned')`
-    ).bind(intentId, intentHash, codeHash).run()
-    if (Number((intentResult as any)?.meta?.changes || 0) !== 1) {
-      return c.json({ ok: false, error: 'El código ya no está disponible.' }, 409)
-    }
-  } catch (error) {
-    console.error('[POST /public/artifacts/activation/inspect]', error)
-    return c.json({ ok: false, error: 'No se pudo preparar la activación.' }, 500)
-  }
-
-  return c.json({
-    ok: true,
-    data: {
-      public_code: (row as any).public_code,
-      product_type: (row as any).product_type,
-      status: 'available',
-    },
-  }, 200, {
-    'Set-Cookie': buildActivationIntentCookie(intentToken, c, ACTIVATION_INTENT_MAX_AGE),
-  })
-})
+app.post('/api/v1/public/artifacts/activation/inspect', (c) => c.json({
+  ok:false,code:'legacy_activation_retired',error:'Abre el enlace del producto o escanea su QR/NFC para activar.'
+},410))
 
 // Provisioning is deliberately admin-only. The plaintext activation code is
 // returned exactly once to the operator; only its SHA-256 hash is persisted.
@@ -1390,317 +1340,10 @@ me.get('/artifacts/activation/intent', async (c) => {
   return c.json({ ok: true, data: row })
 })
 
-me.post('/artifacts/activate', async (c) => {
-  const userId = c.get('userId') as string
-  let body: any
-  try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
-
-  const rawIntent = parseCookie(c.req.header('Cookie') || '', cookieNames(c.env).activationIntent)
-  if (!rawIntent) return c.json({ ok: false, error: 'No hay una activación pendiente.' }, 409)
-  const intentHash = await sha256Hex(rawIntent)
-
-  const requestedProfileId = body?.profile_id == null || body.profile_id === ''
-    ? null
-    : String(body.profile_id).trim()
-  if (requestedProfileId) {
-    const profile = await c.env.DB.prepare(
-      `SELECT id FROM profiles WHERE id = ? AND user_id = ? AND is_active = 1 LIMIT 1`
-    ).bind(requestedProfileId, userId).first()
-    if (!profile) return c.json({ ok: false, error: 'Perfil no autorizado.' }, 403)
-  }
-
-  // D1 batch is the atomic boundary. Each transition is guarded server-side;
-  // the final receipt INSERT computes ok from the resulting state and
-  // CHECK(ok = 1) turns any broken invariant into a SQL error inside the same
-  // batch. Its intent_hash primary key is the permanent one-time guard.
-  // meta.changes is intentionally not used as the rollback mechanism.
-  const claimAt = new Date().toISOString().replace('T', ' ').replace('Z', '')
-  try {
-    await c.env.DB.batch([
-      c.env.DB.prepare(
-        `UPDATE intap_artifacts
-            SET owner_user_id = ?,
-                profile_id = ?,
-                status = 'activated',
-                activated_at = ?,
-                updated_at = ?
-          WHERE id = (
-                  SELECT i.artifact_id
-                    FROM artifact_activation_intents i
-                   WHERE i.intent_hash = ?
-                )
-            AND owner_user_id IS NULL
-            AND status IN ('available', 'unassigned')
-            AND EXISTS (
-                  SELECT 1
-                    FROM artifact_activation_intents i
-                    JOIN artifact_activation_codes ac ON ac.id = i.activation_code_id
-                    JOIN intap_artifacts a ON a.id = i.artifact_id AND ac.artifact_id = a.id
-                   WHERE i.intent_hash = ?
-                     AND i.status = 'active'
-                     AND i.revoked_at IS NULL
-                     AND i.expires_at > ?
-                     AND ac.status = 'active'
-                     AND (ac.expires_at IS NULL OR ac.expires_at > ?)
-                )
-            AND (
-                  ? IS NULL
-                  OR EXISTS (
-                       SELECT 1 FROM profiles p
-                        WHERE p.id = ?
-                          AND p.user_id = ?
-                          AND p.is_active = 1
-                     )
-                )`
-      ).bind(
-        userId, requestedProfileId, claimAt, claimAt,
-        intentHash, intentHash, claimAt, claimAt,
-        requestedProfileId, requestedProfileId, userId,
-      ),
-      c.env.DB.prepare(
-        `UPDATE artifact_activation_codes
-            SET status = 'used', used_at = ?
-          WHERE id = (
-                  SELECT i.activation_code_id
-                    FROM artifact_activation_intents i
-                   WHERE i.intent_hash = ?
-                )
-            AND status = 'active'
-            AND (expires_at IS NULL OR expires_at > ?)
-            AND EXISTS (
-                  SELECT 1
-                    FROM artifact_activation_intents i
-                    JOIN artifact_activation_codes ac ON ac.id = i.activation_code_id
-                    JOIN intap_artifacts a ON a.id = i.artifact_id AND ac.artifact_id = a.id
-                   WHERE i.intent_hash = ?
-                     AND i.status = 'active'
-                     AND i.revoked_at IS NULL
-                     AND i.expires_at > ?
-                     AND a.owner_user_id = ?
-                     AND a.status = 'activated'
-                     AND a.activated_at = ?
-                )`
-      ).bind(claimAt, intentHash, claimAt, intentHash, claimAt, userId, claimAt),
-      c.env.DB.prepare(
-        `UPDATE artifact_activation_intents
-            SET status = 'consumed', consumed_at = ?
-          WHERE intent_hash = ?
-            AND status = 'active'
-            AND revoked_at IS NULL
-            AND expires_at > ?
-            AND EXISTS (
-                  SELECT 1
-                    FROM artifact_activation_codes ac
-                   WHERE ac.id = artifact_activation_intents.activation_code_id
-                     AND ac.artifact_id = artifact_activation_intents.artifact_id
-                     AND ac.status = 'used'
-                     AND ac.used_at = ?
-                )
-            AND EXISTS (
-                  SELECT 1
-                    FROM intap_artifacts a
-                   WHERE a.id = artifact_activation_intents.artifact_id
-                     AND a.owner_user_id = ?
-                     AND a.status = 'activated'
-                     AND a.activated_at = ?
-                )`
-      ).bind(claimAt, intentHash, claimAt, claimAt, userId, claimAt),
-      c.env.DB.prepare(
-        `INSERT INTO artifact_activation_claims
-          (intent_hash, artifact_id, activation_code_id, user_id, profile_id, claim_at, ok)
-         VALUES (
-           ?,
-           (SELECT i.artifact_id FROM artifact_activation_intents i WHERE i.intent_hash = ?),
-           (SELECT i.activation_code_id FROM artifact_activation_intents i WHERE i.intent_hash = ?),
-           ?, ?, ?, CASE WHEN EXISTS (
-           SELECT 1
-             FROM artifact_activation_intents i
-             JOIN artifact_activation_codes ac ON ac.id = i.activation_code_id
-             JOIN intap_artifacts a ON a.id = i.artifact_id AND ac.artifact_id = a.id
-            WHERE i.intent_hash = ?
-              AND i.status = 'consumed'
-              AND i.consumed_at = ?
-              AND ac.status = 'used'
-              AND ac.used_at = ?
-              AND a.id = (SELECT i2.artifact_id FROM artifact_activation_intents i2 WHERE i2.intent_hash = ?)
-              AND ac.id = (SELECT i3.activation_code_id FROM artifact_activation_intents i3 WHERE i3.intent_hash = ?)
-              AND a.owner_user_id = ?
-              AND a.status = 'activated'
-              AND a.activated_at = ?
-              AND ((? IS NULL AND a.profile_id IS NULL) OR (? IS NOT NULL AND a.profile_id = ?))
-              AND (? IS NULL OR EXISTS (
-                    SELECT 1 FROM profiles p
-                     WHERE p.id = a.profile_id
-                       AND p.user_id = ?
-                       AND p.is_active = 1
-                  ))
-         ) THEN 1 ELSE 0 END)`
-      ).bind(
-        intentHash, intentHash, intentHash, userId, requestedProfileId, claimAt,
-        intentHash, claimAt, claimAt, intentHash, intentHash, userId, claimAt,
-        requestedProfileId, requestedProfileId, requestedProfileId,
-        requestedProfileId, userId,
-      ),
-    ])
-  } catch (error) {
-    console.error('[POST /me/artifacts/activate] atomic claim rejected:', error)
-    return c.json({ ok: false, error: 'La activación ya no está disponible.' }, 409, {
-      'Set-Cookie': clearActivationIntentCookie(c),
-    })
-  }
-
-  const row = await c.env.DB.prepare(
-    `SELECT a.id, a.public_code, a.product_type, a.status, a.profile_id,
-            a.activated_at, a.created_at, a.updated_at,
-            p.slug as profile_slug, p.name as profile_name
-       FROM intap_artifacts a
-       LEFT JOIN profiles p ON p.id = a.profile_id
-       JOIN artifact_activation_intents i ON i.artifact_id = a.id
-      WHERE i.intent_hash = ? AND i.status = 'consumed'
-        AND a.owner_user_id = ? LIMIT 1`
-  ).bind(intentHash, userId).first()
-
-  return c.json({ ok: true, data: row ? artifactPublicResponse(c, row) : null }, 201, {
-    'Set-Cookie': clearActivationIntentCookie(c),
-  })
-})
-
-// Activation v2: the public product code is identified first; after authentication
-// and profile creation, the secret is submitted once and the whole claim is committed atomically.
-me.post('/artifacts/activate-direct', async (c) => {
-  const userId = c.get('userId') as string
-  let body: any
-  try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
-
-  const publicCode = String(body?.public_code || '').trim().toUpperCase()
-  const activationCode = normalizeActivationCode(body?.activation_code)
-  const requestedProfileId = String(body?.profile_id || '').trim()
-
-  if (!isPublicCodeShape(publicCode)) return c.json({ ok: false, error: 'Código de compra inválido.' }, 400)
-  if (!isActivationCodeShape(activationCode)) return c.json({ ok: false, error: 'Código de activación inválido.' }, 400)
-  if (!requestedProfileId) return c.json({ ok: false, error: 'Debes crear o seleccionar tu perfil antes de activar el producto.' }, 409)
-
-  const profile = await c.env.DB.prepare(
-    `SELECT id, slug, is_active, is_published FROM profiles
-      WHERE id = ? AND user_id = ? AND is_active = 1 LIMIT 1`
-  ).bind(requestedProfileId, userId).first()
-  if (!profile) return c.json({ ok: false, error: 'Perfil no autorizado o inactivo.' }, 403)
-
-  const activationHash = await hashActivationCode(activationCode)
-  const candidate = await c.env.DB.prepare(
-    `SELECT a.id AS artifact_id, a.public_code, a.product_type,
-            ac.id AS activation_code_id
-       FROM intap_artifacts a
-       JOIN artifact_activation_codes ac ON ac.artifact_id = a.id
-      WHERE a.public_code = ?
-        AND ac.activation_code_hash = ?
-        AND ac.status = 'active'
-        AND (ac.expires_at IS NULL OR ac.expires_at > datetime('now'))
-        AND a.owner_user_id IS NULL
-        AND a.status IN ('available', 'unassigned')
-      LIMIT 1`
-  ).bind(publicCode, activationHash).first()
-
-  if (!candidate) {
-    return c.json({ ok: false, error: 'El código de activación no corresponde a este producto o ya no está disponible.' }, 409)
-  }
-
-  const artifactId = String((candidate as any).artifact_id)
-  const activationCodeId = String((candidate as any).activation_code_id)
-  const intentToken = generateToken(32)
-  const intentHash = await sha256Hex(intentToken)
-  const intentId = crypto.randomUUID()
-  const claimAt = new Date().toISOString().replace('T', ' ').replace('Z', '')
-
-  try {
-    await c.env.DB.batch([
-      c.env.DB.prepare(
-        `INSERT INTO artifact_activation_intents
-          (id, intent_hash, artifact_id, activation_code_id, status, expires_at, created_at)
-         VALUES (?, ?, ?, ?, 'active', datetime(?, '+15 minutes'), ?)`
-      ).bind(intentId, intentHash, artifactId, activationCodeId, claimAt, claimAt),
-      c.env.DB.prepare(
-        `UPDATE intap_artifacts
-            SET owner_user_id = ?, profile_id = ?, status = 'activated',
-                activated_at = ?, updated_at = ?
-          WHERE id = ? AND public_code = ?
-            AND owner_user_id IS NULL
-            AND status IN ('available', 'unassigned')
-            AND EXISTS (
-              SELECT 1 FROM artifact_activation_codes ac
-               WHERE ac.id = ? AND ac.artifact_id = intap_artifacts.id
-                 AND ac.activation_code_hash = ?
-                 AND ac.status = 'active'
-                 AND (ac.expires_at IS NULL OR ac.expires_at > ?)
-            )`
-      ).bind(userId, requestedProfileId, claimAt, claimAt, artifactId, publicCode, activationCodeId, activationHash, claimAt),
-      c.env.DB.prepare(
-        `UPDATE artifact_activation_codes
-            SET status = 'used', used_at = ?
-          WHERE id = ? AND artifact_id = ? AND activation_code_hash = ?
-            AND status = 'active'
-            AND (expires_at IS NULL OR expires_at > ?)
-            AND EXISTS (
-              SELECT 1 FROM intap_artifacts a
-               WHERE a.id = ? AND a.owner_user_id = ? AND a.profile_id = ?
-                 AND a.status = 'activated' AND a.activated_at = ?
-            )`
-      ).bind(claimAt, activationCodeId, artifactId, activationHash, claimAt,
-             artifactId, userId, requestedProfileId, claimAt),
-      c.env.DB.prepare(
-        `UPDATE artifact_activation_intents
-            SET status = 'consumed', consumed_at = ?
-          WHERE id = ? AND intent_hash = ? AND artifact_id = ? AND activation_code_id = ?
-            AND status = 'active'
-            AND EXISTS (
-              SELECT 1 FROM artifact_activation_codes ac
-               WHERE ac.id = ? AND ac.status = 'used' AND ac.used_at = ?
-            )`
-      ).bind(claimAt, intentId, intentHash, artifactId, activationCodeId, activationCodeId, claimAt),
-      c.env.DB.prepare(
-        `INSERT INTO artifact_activation_claims
-          (intent_hash, artifact_id, activation_code_id, user_id, profile_id, claim_at, ok)
-         VALUES (?, ?, ?, ?, ?, ?, CASE WHEN EXISTS (
-           SELECT 1
-             FROM intap_artifacts a
-             JOIN artifact_activation_codes ac ON ac.id = ? AND ac.artifact_id = a.id
-             JOIN artifact_activation_intents i ON i.id = ? AND i.artifact_id = a.id AND i.activation_code_id = ac.id
-            WHERE a.id = ? AND a.owner_user_id = ? AND a.profile_id = ?
-              AND a.status = 'activated' AND a.activated_at = ?
-              AND ac.status = 'used' AND ac.used_at = ?
-              AND i.status = 'consumed' AND i.consumed_at = ?
-         ) THEN 1 ELSE 0 END)`
-      ).bind(intentHash, artifactId, activationCodeId, userId, requestedProfileId, claimAt,
-             activationCodeId, intentId, artifactId, userId, requestedProfileId,
-             claimAt, claimAt, claimAt),
-    ])
-  } catch (error) {
-    console.error('[POST /me/artifacts/activate-direct] atomic claim rejected:', error)
-    return c.json({ ok: false, error: 'No se pudo completar la vinculación. El producto no fue consumido; vuelve a intentarlo.' }, 409)
-  }
-
-  const row = await c.env.DB.prepare(
-    `SELECT a.id, a.public_code, a.product_type, a.status, a.profile_id,
-            a.activated_at, a.created_at, a.updated_at,
-            p.slug as profile_slug, p.name as profile_name,
-            p.is_active as profile_is_active, p.is_published as profile_is_published
-       FROM intap_artifacts a
-       JOIN profiles p ON p.id = a.profile_id
-      WHERE a.id = ? AND a.owner_user_id = ? AND a.profile_id = ?
-        AND a.status = 'activated' LIMIT 1`
-  ).bind(artifactId, userId, requestedProfileId).first()
-
-  if (!row) return c.json({ ok: false, error: 'La activación se completó pero no pudo verificarse el vínculo final.' }, 500)
-
-  return c.json({
-    ok: true,
-    data: {
-      ...artifactPublicResponse(c, row),
-      profile_is_active: (row as any).profile_is_active,
-      profile_is_published: (row as any).profile_is_published,
-    },
-  }, 201)
-})
+// The former typed-secret activation paths must not bypass the canonical
+// scan/confirm identity and exact-product checks.
+me.post('/artifacts/activate', (c) => c.json({ok:false,code:'legacy_activation_retired',error:'Escanea el QR/NFC del producto y confirma tu cuenta.'},410))
+me.post('/artifacts/activate-direct', (c) => c.json({ok:false,code:'legacy_activation_retired',error:'Escanea el QR/NFC del producto y confirma tu cuenta.'},410))
 
 me.patch('/artifacts/:id/profile', async (c) => {
   const userId = c.get('userId') as string
@@ -2990,6 +2633,8 @@ me.put('/gallery/:id', async (c) => {
   return c.json({ ok: true })
 })
 
+registerLinkReviewRoutes(app,me)
+registerSponsoredReviewRoutes(app,me)
 app.route('/api/v1/me', me)
 
 // ─── GET /api/v1/entitlements ─────────────────────────────────────────────────
