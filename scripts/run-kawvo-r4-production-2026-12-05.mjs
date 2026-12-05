@@ -9,7 +9,7 @@ import {join,resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 
 export const MAIN='588800b037baf3f86111bedf224bbc71da561f21'
-const CI_APPROVED=false // Enable only after the exact main quality run is verified successful.
+const CI_APPROVED=true // Exact main quality run 47575157229, job 145853665316: success; production_approval_guard.py: success; 47/47 steps.
 const CANDIDATE='5ca195412f57f8754cdad42a5b21a046b131ed6b'
 const ACTIVE='766e8d93-260c-4fb7-841c-a833515bf9d6'
 const BASE_MODULE='cfe4688f683a238594e6b1356700ff29e366c6b9f1ad5934db949e0e80ad7970'
