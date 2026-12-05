@@ -282,14 +282,14 @@ function deployRecovery(args,prepared){
  const detail=Number.isInteger(result.status)?'salida '+result.status:result.signal||result.error?.code||'estado desconocido'
  check(!result.error&&result.status===0,'Wrangler Web recuperación ('+detail+'); consultar '+recoveryLog)
 }
-async function stage(token,before,prepared,recover=false){
+async function stage(token,before,prepared,recover=false,readBaseline=live){
  const {workspace,project}=prepared
  const get=p=>request(token,'GET',p)
  const config=await get('/pages/projects/'+project)
  check(config.production_branch&&config.production_branch!==BRANCH&&config.source?.config?.production_deployments_enabled===false,'rama Stage insegura: '+project)
  const deployments=()=>listBranchDeployments(get,project)
  check((await deployments()).length===0,'rama Stage ya usada: '+project)
- check(equal(await live(auth()),before),'baseline cambió antes de cargar '+workspace)
+ check(equal(await readBaseline(auth()),before),'baseline cambió antes de cargar '+workspace)
  const args=['pages','deploy',workspace+'/dist','--project-name',project,'--branch',BRANCH,'--commit-hash',CANDIDATE,'--commit-dirty=false']
  if(recover)deployRecovery(args,prepared)
  else{
@@ -398,25 +398,32 @@ async function stageWebOnLinux(){
  check(git('rev-parse','HEAD')===CANDIDATE,'checkout candidato distinto')
  const ciRun=await verifyCI()
  const token=auth(),get=path=>request(token,'GET',path)
- const before=await live(token)
  const [appSurface,webSurface]=surfaces
+ async function pagesBaseline(){
+  const records=await Promise.all(surfaces.map(async surface=>{
+   const {project,official,route}=surface
+   const config=await get('/pages/projects/'+project)
+   check(config.production_branch&&config.production_branch!==BRANCH&&config.source?.config?.production_deployments_enabled===false&&config.canonical_deployment?.id===PROD_PAGES[project]&&config.canonical_deployment?.environment==='production','Pages Producción no acreditada: '+project)
+   const prior=await get('/pages/projects/'+project+'/deployments/'+PREVIEW_PAGES[project])
+   check(prior.id===PREVIEW_PAGES[project]&&prior.environment==='preview'&&prior.latest_stage?.status==='success'&&new RegExp('^https://[a-f0-9]{8,}\\.'+project+'\\.pages\\.dev$').test(prior.url),'origen previo no acreditado: '+project)
+   const assets=await verifySurface(prior.url,route)
+   await verifySurface(official,route,assets)
+   return [project,{production:config.canonical_deployment.id,preview:prior.id,origin:prior.url,assets}]
+  }))
+  return Object.fromEntries(records)
+ }
+ const before=await pagesBaseline()
  const appBuild={...appSurface,entry:'/assets/index-D_cDTOmj.js',sha256:'2495ec5e9b1e79df5a657ec3ab1e692e0cb4f204e0333dda98ffc833647d4a84',functionsSha256:'0f19cbf751159d7576a897cca90778e25a33876edbf7725d1220bd37d180f4c6',trial:null}
- const [app]=await Promise.all([
-  verifyDeployment(get,appBuild,'9cbed209-87d0-4afa-8e31-1ad1d6be6f13'),
-  verifySurface(webSurface.official,webSurface.route,await verifySurface(before.proof.pages[webSurface.project].origin,webSurface.route)),
- ])
- console.log('PASS: App verificada y baseline de Preview confirmada. Preparando Web.')
+ const app=await verifyDeployment(get,appBuild,'9cbed209-87d0-4afa-8e31-1ad1d6be6f13')
+ console.log('PASS: App verificada, Pages de Producción y rutas vigentes de Preview acreditadas. Preparando Web.')
  const [webBuild]=prepare([webSurface])
  check(webBuild.sha256==='083efaad130123c7e9c5792b9bfa5448d92bf272a1936c02260b30e4cfc5b2a6'&&webBuild.trial.sha256==='fbee0f2ff1010ed65548079ea1f0d8e74eaf867047b1467cc9a7bbeabe9458c2','build Linux no coincide con el candidato Web preparado')
  const rows=await listBranchDeployments(get,webSurface.project)
  check(rows.length<=1,'inventario Web ambiguo')
  console.log(rows.length===1?'Verificando el deployment registrado de Web.':'Inventario Web vacío. Iniciando una carga en Preview.')
- const web=rows.length===1?await verifyDeployment(get,webBuild,rows[0].id):await stage(token,before,webBuild)
- check(equal(await live(token),before),'baseline cambió durante Stage Web')
- for(const surface of surfaces){
-  await verifySurface(surface.official,surface.route,await verifySurface(before.proof.pages[surface.project].origin,surface.route))
- }
- const result={result:'R4_UX_R3_STAGE_APP_WEB_PASS',candidate:CANDIDATE,ciRun,app,web,rollback:before.proof,apiRecompiled:false,previewActive:false,productionUnchanged:true,dbWrites:0,authenticatedQA:'PENDING',evidence:'https://github.com/pgcsoluciones/intap-link/actions/runs/'+process.env.GITHUB_RUN_ID}
+ const web=rows.length===1?await verifyDeployment(get,webBuild,rows[0].id):await stage(token,before,webBuild,false,pagesBaseline)
+ check(equal(await pagesBaseline(),before),'Pages o rutas oficiales cambiaron durante Stage Web')
+ const result={result:'R4_UX_R3_WEB_PAGES_STAGE_PASS',candidate:CANDIDATE,ciRun,app,web,pages:before,workersBaseline:'PENDING',previewActivated:false,evidence:'https://github.com/pgcsoluciones/intap-link/actions/runs/'+process.env.GITHUB_RUN_ID}
  save('stage-pass.json',result)
  console.log(JSON.stringify(result,null,2))
 }
