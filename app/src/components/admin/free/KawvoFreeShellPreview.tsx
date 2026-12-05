@@ -9,7 +9,6 @@ import FreeShellSessionExit from './FreeShellSessionExit'
 import FreePublicationActions from './FreePublicationActions'
 import FreeAgendaSummary from './FreeAgendaSummary'
 import KawvoProfileIdentity from '../shared/KawvoProfileIdentity'
-import KawvoReadyToPublish from '../shared/KawvoReadyToPublish'
 import { KAWVO_FREE_LEGACY_ROUTE, isKawvoShellPreviewHost, getKawvoShellReturn, type KawvoShellListState, type KawvoShellReturn, type KawvoShellTab } from './KawvoShellReturn'
 
 type Tab=KawvoShellTab
@@ -48,7 +47,6 @@ export default function KawvoFreeShellPreview(){
   const [error,setError]=useState('')
   const [shareMessage,setShareMessage]=useState('')
   const [superAdminProfileId,setSuperAdminProfileId]=useState('')
-  const publicationControlsRef=useRef<HTMLDivElement>(null)
   // The guarded canonical Free entry supplies the marker; other hosts stay legacy.
   const enabled=isKawvoShellPreviewHost()&&new URLSearchParams(window.location.search).get('kawvo_shell')==='1'
   useEffect(()=>{
@@ -165,8 +163,8 @@ export default function KawvoFreeShellPreview(){
   const readyToPublish=!published&&completion?.ready===true&&publicationBaseReady
   const publicationLabel=published?'Publicado':readyToPublish?'Listo para publicar':'Borrador'
   const publicationStyle=published?'bg-emerald-50 text-emerald-800':readyToPublish?'bg-cyan-50 text-cyan-900':'bg-amber-50 text-amber-900'
-  const steps=completion?.steps
-  const pendingModule=!baseReady?'identity':steps?.contact===false?'contact':steps?.quick_actions===false?'quick':steps?.portfolio===false?'portfolio':steps?.services===false?'services':'identity'
+  const pendingModule='identity'
+  const contactPending=completion?.steps?.contact===false&&routeById.has('contact')
   const nextActionLabel=published?'Administrar mi presentación':readyToPublish?'Revisar y publicar':'Completar datos ahora'
   const webUrl=String(import.meta.env.VITE_WEB_URL||(import.meta.env.MODE==='production'?'https://intaprd.com':'https://preview.intaprd.com')).replace(/\/$/,'')
   const publicRoute=typeof home?.public_route==='string'&&home.public_route.startsWith('/')&&!home.public_route.startsWith('//')?home.public_route:''
@@ -223,7 +221,6 @@ export default function KawvoFreeShellPreview(){
     </header>
     <section className="mx-auto w-full max-w-[900px] space-y-4 px-4 pt-5">
       <div aria-label="Presentación que estás administrando" className="rounded-2xl border border-slate-200 bg-white px-4 py-3"><div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Cuenta activa · Kawlink Free</p><p className="mt-1 truncate text-sm font-black text-slate-900">{accountName}</p>{accountSlug&&<p className="mt-1 truncate text-xs text-slate-500">{accountSlug}</p>}</div>{allowAccountSwitch&&<button type="button" onClick={()=>navigate('/admin/accounts')} className="min-h-11 rounded-xl border border-cyan-200 bg-cyan-50 px-3 text-sm font-bold text-cyan-900">Cambiar cuenta</button>}</div></div>
-      {!delegatedDemo&&<KawvoReadyToPublish identity={accountIdentity?'free:'+(team.role||'none')+':'+accountIdentity:''} ready={readyToPublish} title="Tu presentación está lista para publicar" onReview={()=>{setTab('home');window.requestAnimationFrame(()=>publicationControlsRef.current?.querySelector('button')?.focus())}}/>}
       {tab==='home'&&<>
         <div><h1 className="text-2xl font-black">Mi espacio Kawvo</h1><p className="mt-1 text-sm text-slate-600">Todo organizado para trabajar desde tu celular.</p></div>
         <div className="rounded-3xl border border-slate-200 bg-white p-5">
@@ -231,16 +228,18 @@ export default function KawvoFreeShellPreview(){
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4"><h3 className="text-sm font-bold">Estado de mi presentación</h3><span className={'rounded-full px-3 py-1 text-xs font-bold '+publicationStyle}>{publicationLabel}</span></div>
           {published?<p className="mt-3 text-sm text-slate-600">Tu presentación está publicada. Puedes seguir editándola desde los módulos habituales.</p>
           :readyToPublish?<p className="mt-3 rounded-xl bg-cyan-50 px-3 py-3 text-sm text-cyan-950">Tu perfil cumple los requisitos indicados por el sistema. Revisa tu presentación y confirma la publicación cuando esté lista.</p>
-          :missing.length>0?<div className="mt-3 rounded-xl bg-amber-50 px-3 py-3"><p className="text-sm font-bold text-amber-950">Siguiente paso: completar tu presentación</p><ul className="mt-2 list-inside list-disc space-y-1 text-sm text-amber-950">{missing.slice(0,3).map((item,i)=><li key={i}>{item}</li>)}</ul>{missing.length>3&&<p className="mt-2 text-xs text-amber-900">Y {missing.length-3} requisito(s) más en tu panel.</p>}</div>
+          :missing.length>0?<div className="mt-3 rounded-xl bg-amber-50 px-3 py-3"><p className="text-sm font-bold text-amber-950">Siguiente paso: completar tu presentación</p><ul className="mt-2 list-inside list-disc space-y-1 text-sm text-amber-950">{missing.map(item=><li key={item}>{item}</li>)}</ul></div>
           :<p className="mt-3 rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-700">Revisa los requisitos en tu panel antes de publicar. El avance no se calcula con datos incompletos.</p>}
           {(!readyToPublish||delegatedDemo)&&<button type="button" onClick={nextAction} className="mt-4 min-h-12 w-full rounded-xl bg-slate-900 px-4 text-sm font-bold text-white">{nextActionLabel}</button>}
-          <div ref={publicationControlsRef} aria-label="Publicación de mi presentación">{!delegatedDemo&&<FreePublicationActions
+          <div className="mt-3" aria-label="Publicación de mi presentación">{!delegatedDemo&&<FreePublicationActions
             key={accountIdentity}
             published={published}
             canPublish={readyToPublish}
+            readyIdentity={accountIdentity?'free:'+(team.role||'none')+':'+accountIdentity:undefined}
             onSaved={next=>setProfile(current=>current&&String(current.profile_id||current.slug||'')===accountIdentity?{...current,is_published:next?1:0}:current)}
             onIncomplete={readiness=>setProfile(current=>current&&String(current.profile_id||current.slug||'')===accountIdentity?{...current,freeReadiness:readiness}:current)}
           />}</div>
+          {!delegatedDemo&&contactPending&&<button type="button" onClick={()=>go('contact')} className="mt-3 min-h-11 rounded-xl border border-cyan-200 px-4 text-sm font-bold text-cyan-900">Completar datos de contacto</button>}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <button onClick={()=>{setReviewsProfileId('');setTab('profile')}} className={button}><KawvoActionContent name="edit" title="Editar perfil" detail="Información y contenido"/></button>
