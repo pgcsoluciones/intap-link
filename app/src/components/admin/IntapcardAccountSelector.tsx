@@ -1,8 +1,9 @@
 import {getSponsorReturn,sponsorShellUrl,sponsorSelectionUrl,isSponsorShellHost} from './sponsored/sponsor-shell-navigation'
 import {isSponsoredShellRequest,sponsoredShellUrl,sponsoredSurface,sponsoredAccountSelectionUrl} from './sponsored/sponsored-shell-gate'
 import { useEffect, useState, type FormEvent } from 'react'
-import { apiGet, apiPost, INTAP_ACTIVE_TAB_STORAGE } from '../../lib/api'
+import { API_BASE, apiGet, apiPost, INTAP_ACTIVE_TAB_STORAGE } from '../../lib/api'
 import { Link } from 'react-router-dom'
+import { parseActivationLink } from '../../lib/activation-link'
 import useKawMedShellReturn from './medical/useKawMedShellReturn'
 import {kawMedMasterContextUrl,isKawMedMasterReturnContext} from './medical/kawmed-master-shell-navigation'
 import { isKawMedContextHost, kawMedContextUrl } from './medical/KawMedShellReturn'
@@ -12,15 +13,6 @@ type AccountItem={
   id:string;kind:'medical'|'medical_master'|'sponsor'|'sponsored'|'free'|'paid'|'trial'
   title:string;detail?:string;sponsor?:string;status?:string
 }
-type ActivationKind='product'|'sponsored'|'sponsor_master'|'medical'|'medical_master'|'trial'
-const activationKinds:{value:ActivationKind;label:string;help:string;placeholder:string}[]=[
-  {value:'product',label:'Kawvo Link · Free / Link / producto',help:'Código del producto físico; el sistema determina el plan correspondiente.',placeholder:'Código del producto'},
-  {value:'sponsored',label:'Kawvo Link · Perfil patrocinado',help:'Código entregado por el patrocinador.',placeholder:'Código del producto patrocinado'},
-  {value:'sponsor_master',label:'Kawvo Link · Master patrocinador',help:'Código Master de la empresa patrocinadora.',placeholder:'Código Master'},
-  {value:'medical',label:'KawMed · Perfil médico (independiente o patrocinado)',help:'El prefijo MED identifica el acceso; el programa patrocinado se reconoce al validarlo.',placeholder:'MED-XXX-XXX'},
-  {value:'medical_master',label:'KawMed · Master patrocinador',help:'Código de acceso al panel Master médico.',placeholder:'MEDM-XXX-XXX'},
-  {value:'trial',label:'Kawvo Link · Trial',help:'El Trial actual se inicia con un token de invitación de 64 caracteres o mediante su flujo habitual. No utiliza un código físico.',placeholder:'Token de invitación Trial'}
-]
 const labels:Record<AccountItem['kind'],string>={
   medical:'KawMed · Perfil médico',medical_master:'KawMed · Master patrocinador',
   sponsor:'Kawvo Link · Patrocinador',sponsored:'Kawvo Link · Patrocinado',
@@ -40,8 +32,7 @@ export default function IntapcardAccountSelector(){
     return()=>{alive=false}
   },[])
   const[stage,setStage]=useState<'choice'|'new'|'existing'>('choice')
-  const[activationKind,setActivationKind]=useState<ActivationKind>('product')
-  const[activationCode,setActivationCode]=useState('')
+  const[activationLink,setActivationLink]=useState('')
   const[activationError,setActivationError]=useState('')
   const[checkingActivation,setCheckingActivation]=useState(false)
   const[items,setItems]=useState<AccountItem[]>([])
@@ -59,49 +50,30 @@ export default function IntapcardAccountSelector(){
   async function beginActivation(e:FormEvent<HTMLFormElement>){
     e.preventDefault()
     setActivationError('')
-    const code=activationCode.trim().toUpperCase()
-    const med=/^MED-[A-Z2-9]{3}-[A-Z2-9]{3}$/
-    const medMaster=/^MEDM-[A-Z2-9]{3}-[A-Z2-9]{3}$/
-    const product=/^[A-Z2-9]{8,24}$/
-    const trial=/^[A-F0-9]{64}$/
-    let target=''
-    if(activationKind==='medical'&&med.test(code))target='/claim/kawmed?code='+encodeURIComponent(code)
-    if(activationKind==='medical_master'&&medMaster.test(code))target='/claim/kawmed-master?code='+encodeURIComponent(code)
-    if(activationKind==='product'&&product.test(code))target='/activate-product/'+encodeURIComponent(code)
-    if(activationKind==='sponsored'&&product.test(code))target='/admin/sponsored/entry?public_code='+encodeURIComponent(code)
-    if(activationKind==='sponsor_master'&&product.test(code))target='/admin/sponsor/entry?public_code='+encodeURIComponent(code)
-    if(activationKind==='trial'&&trial.test(code))target='/trial/activate?lead_token='+encodeURIComponent(code.toLowerCase())
-    if(!target){
-      setActivationError(activationKind==='trial'
-        ?'Introduce el token de invitación Trial de 64 caracteres. Si no lo tienes, utiliza el flujo habitual de Trial.'
-        :activationKind==='medical'?'El código médico debe tener formato MED-XXX-XXX.'
-        :activationKind==='medical_master'?'El Master médico debe tener formato MEDM-XXX-XXX.'
-        :'Introduce el código del producto (8 a 24 caracteres, sin espacios ni guiones).')
-      return
-    }
-    // Free/Link usa profiles.user_id UNIQUE y Trial conserva su política de una
-    // prueba por usuario. No permitir que «cuenta nueva» reabra una existente.
-    if(activationKind==='product'||activationKind==='trial'){
-      setCheckingActivation(true)
-      try{
-        const directory:any=await apiGet('/me/intapcard/accounts')
-        if(!directory?.ok)throw new Error(directory?.error||'No pudimos verificar las cuentas existentes.')
-        const accounts:Array<{kind:string}>=Array.isArray(directory.data?.items)?directory.data.items:[]
-        if(activationKind==='product'&&accounts.some(account=>account.kind==='free'||account.kind==='paid')){
-          setActivationError('Este correo ya tiene un perfil Free/Link. El activador clásico no permite crear otro perfil independiente con el mismo usuario. No hemos utilizado el código ni modificado la cuenta existente.')
-          return
+    if(checkingActivation)return
+    const link=parseActivationLink(activationLink,window.location.hostname)
+    if(!link){setActivationError('Pega un enlace completo de activación Kawvo válido para este entorno. No introduzcas códigos sueltos.');return}
+    setCheckingActivation(true)
+    try{
+      const directory:any=await apiGet('/me/intapcard/accounts')
+      if(!directory?.ok)throw new Error(directory?.error||'No pudimos verificar las cuentas existentes.')
+      const accounts:Array<{kind:string}>=Array.isArray(directory.data?.items)?directory.data.items:[]
+      if(link.kind==='physical'){
+        // Server classifies by device, never by a category chosen by the client.
+        const inspected:any=await apiGet('/me/intapcard/activation-link?public_code='+encodeURIComponent(link.identifier))
+        if(!inspected?.ok||!['product','sponsored','sponsor_master'].includes(inspected.data?.kind))throw Error(inspected?.error||'No pudimos identificar el producto.')
+        if(inspected.data.kind==='product'&&accounts.some(account=>account.kind==='free'||account.kind==='paid')){
+          setActivationError('Este correo ya tiene un perfil Free/Link. No hemos utilizado el código ni modificado la cuenta existente.');return
         }
-        if(activationKind==='trial'&&accounts.some(account=>account.kind==='trial')){
-          setActivationError('Este correo ya tiene un Trial. La política actual no permite iniciar otra prueba independiente. No hemos consumido el token.')
-          return
-        }
-      }catch(error){
-        setActivationError(error instanceof Error?error.message:'No pudimos verificar las cuentas existentes.')
-        return
-      }finally{setCheckingActivation(false)}
-    }
-    // Solo navegar: el endpoint canónico valida el código, cuenta, estado y consentimiento.
-    window.location.assign(target)
+      }
+      if(link.kind==='trial'&&accounts.some(account=>account.kind==='trial')){
+        setActivationError('Este correo ya tiene un Trial. No hemos consumido el token.');return
+      }
+      const target=link.target
+      // Only canonical links reconstructed by the parser; no claim in this form.
+      window.location.assign(target)
+    }catch(e){setActivationError(e instanceof Error?e.message:'No pudimos verificar el enlace.')}
+    finally{setCheckingActivation(false)}
   }
 
   async function choose(item:AccountItem){
@@ -163,23 +135,24 @@ export default function IntapcardAccountSelector(){
     try{
       const result:any=await apiPost('/auth/logout',{})
       if(!result?.ok)throw new Error(result?.error||'No se pudo cerrar la sesión.')
+      const verify=await fetch(API_BASE+'/me',{credentials:'include',cache:'no-store'})
+      if(verify.status!==401)throw Error('No pudimos verificar el cierre de sesión.')
       sessionStorage.removeItem(INTAP_ACTIVE_TAB_STORAGE)
       window.location.replace('/admin/login')
     }catch(e){setError(e instanceof Error?e.message:'No se pudo cerrar la sesión.');setSigningOut(false)}
   }
 
-  const activeKind=activationKinds.find(kind=>kind.value===activationKind)!
   return <main className="min-h-screen bg-slate-50 px-4 py-8 font-['Inter'] text-slate-950">
     <div className="mx-auto max-w-[1020px] space-y-5">
       {medicalChecking&&<p role="status" className="text-sm text-slate-600">Verificando la cuenta médica de origen…</p>}
-      {sponsorReturn&&<Link to={sponsorReturn} onClick={event=>{if(activationCode.trim()&&!window.confirm('Hay un código sin enviar. ¿Volver al patrocinador?'))event.preventDefault()}} className="inline-flex min-h-11 items-center rounded-xl border bg-white px-4 text-sm font-bold text-cyan-800">← Volver al patrocinador</Link>}
-      {sponsoredReturn&&<Link to={sponsoredReturn} onClick={event=>{if(activationCode.trim()&&!window.confirm('Hay un código sin enviar. ¿Volver al perfil patrocinado?'))event.preventDefault()}} className="inline-flex min-h-11 min-w-11 items-center rounded-xl border bg-white px-4 text-sm font-bold text-cyan-800">← Volver a mi presentación</Link>}
-      {medicalReturn&&<Link to={isKawMedMasterReturnContext(medicalReturn)?kawMedMasterContextUrl('/admin/sponsor/kawmed',medicalReturn):kawMedContextUrl('/admin/medical',medicalReturn)} onClick={event=>{if(activationCode.trim()&&!window.confirm('Hay un código sin enviar. ¿Volver al perfil médico?'))event.preventDefault()}} className="inline-flex min-h-11 min-w-11 items-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-cyan-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-700">← Volver al perfil médico</Link>}
+      {sponsorReturn&&<Link to={sponsorReturn} onClick={event=>{if(activationLink.trim()&&!window.confirm('Hay un enlace sin abrir. ¿Volver al patrocinador?'))event.preventDefault()}} className="inline-flex min-h-11 items-center rounded-xl border bg-white px-4 text-sm font-bold text-cyan-800">← Volver al patrocinador</Link>}
+      {sponsoredReturn&&<Link to={sponsoredReturn} onClick={event=>{if(activationLink.trim()&&!window.confirm('Hay un enlace sin abrir. ¿Volver al perfil patrocinado?'))event.preventDefault()}} className="inline-flex min-h-11 min-w-11 items-center rounded-xl border bg-white px-4 text-sm font-bold text-cyan-800">← Volver a mi presentación</Link>}
+      {medicalReturn&&<Link to={isKawMedMasterReturnContext(medicalReturn)?kawMedMasterContextUrl('/admin/sponsor/kawmed',medicalReturn):kawMedContextUrl('/admin/medical',medicalReturn)} onClick={event=>{if(activationLink.trim()&&!window.confirm('Hay un enlace sin abrir. ¿Volver al perfil médico?'))event.preventDefault()}} className="inline-flex min-h-11 min-w-11 items-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-cyan-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-700">← Volver al perfil médico</Link>}
       <header className="rounded-[28px] border border-slate-200 bg-white p-6">
         <div className="flex justify-end"><button type="button" disabled={signingOut} onClick={()=>void signOut()} className="rounded-xl border border-rose-200 bg-white px-4 py-2 text-sm font-black text-rose-700 disabled:opacity-50">{signingOut?"Cerrando sesión…":"Cerrar sesión"}</button></div>
         <p className="text-xs font-black uppercase tracking-[.14em] text-cyan-700">Intapcard · Multicuenta</p>
         <h1 className="mt-2 text-3xl font-black">{stage==='choice'?'¿Qué deseas hacer?':stage==='new'?'Agregar una cuenta nueva':'Gestionar cuentas existentes'}</h1>
-        <p className="mt-2 text-sm leading-6 text-slate-600">{stage==='choice'?'Puedes activar una cuenta nueva con su código o elegir una cuenta que ya esté vinculada a este correo.':stage==='new'?'Indica la categoría y su código. Continuarás por el proceso de activación normal, sin sustituir ninguna cuenta anterior.':'Estas son las cuentas asociadas a tu correo. Elige exactamente cuál deseas administrar.'}</p>
+        <p className="mt-2 text-sm leading-6 text-slate-600">{stage==='choice'?'Puedes activar una cuenta nueva con su enlace o elegir una cuenta que ya esté vinculada a este correo.':stage==='new'?'Pega un enlace de activación o escanea el QR/NFC del producto. Reconoceremos su tipo sin sustituir ninguna cuenta anterior.':'Estas son las cuentas asociadas a tu correo. Elige exactamente cuál deseas administrar.'}</p>
         {stage!=='choice'&&<button type="button" onClick={()=>{setStage('choice');setActivationError('');setError('')}} className="mt-4 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-black">← Volver a las opciones</button>}
       </header>
 
@@ -187,7 +160,7 @@ export default function IntapcardAccountSelector(){
         <button type="button" onClick={()=>{setStage('new');setActivationError('')}} className="rounded-[26px] border border-cyan-200 bg-white p-6 text-left shadow-sm hover:border-cyan-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-600">
           <span className="text-xs font-black uppercase tracking-[.1em] text-cyan-700">Nueva cuenta</span>
           <h2 className="mt-2 text-2xl font-black">Agregar cuenta nueva</h2>
-          <p className="mt-2 text-sm leading-6 text-slate-600">Ingresar un código e iniciar la activación correspondiente a la categoría elegida.</p>
+          <p className="mt-2 text-sm leading-6 text-slate-600">Abrir un enlace o escanear el producto para iniciar su activación.</p>
         </button>
         <button type="button" onClick={()=>setStage('existing')} className="rounded-[26px] border border-slate-200 bg-white p-6 text-left shadow-sm hover:border-cyan-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-600">
           <span className="text-xs font-black uppercase tracking-[.1em] text-slate-500">Mis cuentas</span>
@@ -198,18 +171,13 @@ export default function IntapcardAccountSelector(){
 
       {stage==='new'&&<section className="rounded-[26px] border border-slate-200 bg-white p-6">
         <form onSubmit={beginActivation} className="mx-auto max-w-2xl space-y-4">
-          <label className="block text-sm font-black text-slate-800">Tipo de cuenta que deseas activar
-            <select className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold" value={activationKind} onChange={e=>{setActivationKind(e.target.value as ActivationKind);setActivationCode('');setActivationError('')}}>
-              {activationKinds.map(kind=><option key={kind.value} value={kind.value}>{kind.label}</option>)}
-            </select>
+          <div className="rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-700"><strong>Escanear QR o NFC</strong><p>Abre la cámara de tu móvil, escanea el QR y abre el enlace. Si el producto tiene NFC, acércalo a tu teléfono compatible.</p></div>
+          <label className="block text-sm font-black text-slate-800">Enlace de activación
+            <input className="mt-2 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-4 py-4 text-base" type="url" value={activationLink} onChange={e=>{setActivationLink(e.target.value);setActivationError('')}} placeholder="https://…" autoComplete="off" spellCheck={false} required/>
           </label>
-          <p className="text-sm text-slate-600">{activeKind.help}</p>
-          <label className="block text-sm font-black text-slate-800">Código de activación
-            <input className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-4 font-mono text-base font-bold tracking-wide uppercase" value={activationCode} onChange={e=>{setActivationCode(e.target.value);setActivationError('')}} placeholder={activeKind.placeholder} autoComplete="off" required/>
-          </label>
+          <p className="text-sm text-slate-600">Usa el enlace que recibiste. No necesitas escribir un código de compra ni de activación.</p>
           {activationError&&<p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{activationError}</p>}
           <button type="submit" disabled={checkingActivation} className="w-full rounded-xl bg-slate-950 px-5 py-4 text-sm font-black text-white disabled:opacity-50">{checkingActivation?"Verificando cuenta…":"Continuar con la activación"}</button>
-          {activationKind==='trial'&&<a href="/trial/login" className="block text-center text-sm font-bold text-cyan-800">Ir al acceso habitual de Trial</a>}
         </form>
       </section>}
 

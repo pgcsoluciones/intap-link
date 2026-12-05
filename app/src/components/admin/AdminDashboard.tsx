@@ -1,3 +1,5 @@
+import KawvoPublicationActions from './shared/KawvoPublicationActions'
+import ReviewsTenantPanel from './shared/ReviewsTenantPanel'
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { API_BASE, apiGet, apiPost, apiPut, apiUpload } from '../../lib/api'
@@ -110,7 +112,6 @@ export default function AdminDashboard() {
   const [stats, setStats]       = useState<Stats | null>(null)
   const [gallery, setGallery]   = useState<GalleryPhoto[]>([])
   const [loading, setLoading]   = useState(true)
-  const [publishing, setPublishing]   = useState(false)
   const [uploading, setUploading]     = useState(false)
   const [pendingTheme, setPendingTheme] = useState<string | null>(null)
   const [themeSaving, setThemeSaving]   = useState(false)
@@ -158,16 +159,11 @@ export default function AdminDashboard() {
     }
   }
 
-  const togglePublished = async () => {
-    if (!me) return
-    setPublishing(true)
-    const next = me.is_published ? 0 : 1
-    const res: any = await apiPut('/me/profile', { is_published: next === 1 })
-    if (res.ok) {
-      setMe({ ...me, is_published: next })
-      refreshPreview()
-    }
-    setPublishing(false)
+  const changePublication = async (published: boolean) => {
+    const res: any = await apiPut('/me/profile', { is_published: published })
+    if (!res?.ok) throw new Error(res?.message || 'No pudimos cambiar el estado de publicación.')
+    setMe(current => current?.profile_id === me?.profile_id && current ? { ...current, is_published: published ? 1 : 0 } : current)
+    refreshPreview()
   }
 
   const saveTheme = async () => {
@@ -371,7 +367,7 @@ export default function AdminDashboard() {
         </div>
 
         {/* Visibility toggle */}
-        <div className="glass-card p-5 mb-4 flex items-center justify-between">
+        <div className="glass-card p-5 mb-4">
           <div>
             <div className="flex items-center gap-2">
               <p className="text-sm font-bold">Estado del perfil</p>
@@ -387,17 +383,10 @@ export default function AdminDashboard() {
               {me?.is_published ? 'Visible para todos en tu URL' : 'Solo tú puedes verlo'}
             </p>
           </div>
-          <button
-            onClick={togglePublished}
-            disabled={publishing}
-            className={`px-4 py-2 rounded-full text-xs font-bold transition-colors ${
-              me?.is_published
-                ? 'bg-white/5 text-slate-400 hover:bg-red-500/20 hover:text-red-400 border border-white/10'
-                : 'bg-intap-mint/20 text-intap-mint hover:bg-intap-mint/30 border border-intap-mint/30'
-            }`}
-          >
-            {publishing ? '…' : me?.is_published ? 'Despublicar' : 'Publicar'}
-          </button>
+          {me?.profile_id && <KawvoPublicationActions key={me.profile_id}
+            published={Boolean(me.is_published)} canPublish onChange={changePublication}
+          />}
+          <Link to="/admin/onboarding/contact?from=panel" className="mt-3 flex min-h-11 items-center text-sm font-bold text-intap-mint">Editar datos de contacto</Link>
         </div>
 
         {/* Quick stats */}
@@ -415,6 +404,8 @@ export default function AdminDashboard() {
             <p className="text-xs font-black mt-1 text-intap-mint capitalize">{me?.plan_id ?? 'free'}</p>
           </div>
         </div>
+
+        {me?.profile_id && <ReviewsTenantPanel key={me.profile_id} profileId={me.profile_id} homeShortcut/>}
 
         {/* Retention panel — trial/downgrade notices + selector.
             Passa os dados de /me como props iniciais para render imediato
@@ -624,7 +615,7 @@ export default function AdminDashboard() {
             <span className="text-slate-400">›</span>
           </Link>
 
-          <Link to="/admin/onboarding/contact" className="glass-card p-4 flex items-center justify-between hover:bg-white/5 transition-colors">
+          <Link to="/admin/onboarding/contact?from=panel" className="glass-card p-4 flex items-center justify-between hover:bg-white/5 transition-colors">
             <div className="flex items-center gap-3">
               <span className="text-lg">📞</span>
               <div>

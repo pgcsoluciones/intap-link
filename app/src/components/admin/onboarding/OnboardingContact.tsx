@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { apiGet, apiPut } from '../../../lib/api'
 
 function normalizeWhatsApp(input: string): string | null {
@@ -23,7 +23,8 @@ export default function OnboardingContact() {
   const [saving, setSaving]     = useState(false)
   const [error, setError]       = useState('')
 
-  const isOnboarding = window.location.pathname.includes('onboarding')
+  const fromPanel = new URLSearchParams(useLocation().search).get('from') === 'panel'
+  const isOnboarding = !fromPanel
 
   // Load existing contact data
   useEffect(() => {
@@ -81,6 +82,7 @@ export default function OnboardingContact() {
   return (
     <div className="min-h-screen bg-intap-dark text-white font-['Inter'] flex flex-col items-center py-10 px-4">
       <div className="w-full max-w-sm">
+        {fromPanel && <Link to="/admin" className="mb-4 inline-flex min-h-11 items-center text-sm font-bold text-intap-mint">Volver al panel</Link>}
         {isOnboarding && (
           <div className="flex gap-1 mb-8">
             {[1, 2, 3, 4].map((step) => (
