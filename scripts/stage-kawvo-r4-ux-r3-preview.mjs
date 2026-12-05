@@ -17,6 +17,7 @@ const ACCOUNT='adf4d5ebb625fed2c32e38cef57a6319'
 const BASE='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT
 const ROOT=process.cwd()
 const offline=process.argv[2]==='--prepare-local'
+const diagnostic=process.argv[2]==='--diagnostico'
 const reconcile=process.argv[2]==='AUTORIZO RECONCILIAR Y COMPLETAR STAGE R4 UX R3 PREVIEW'
 const resume=reconcile||process.argv[2]==='AUTORIZO CONTINUAR STAGE R4 UX R3 PREVIEW'
 const DIR=offline?mkdtempSync(join(tmpdir(),'kawvo-r3-local-')):join(homedir(),'intap-release-logs','r4-ux-r3-preview-stage-'+CANDIDATE.slice(0,12))
@@ -32,6 +33,9 @@ const git=(...a)=>execFileSync('git',a,{cwd:ROOT,encoding:'utf8',stdio:['ignore'
 function auth(){
   if(process.env.CLOUDFLARE_API_TOKEN)return 'Bearer '+process.env.CLOUDFLARE_API_TOKEN
   execFileSync(join(ROOT,'node_modules/.bin/wrangler'),['whoami'],{cwd:ROOT,stdio:'pipe',env:{...process.env,WRANGLER_SEND_METRICS:'false'}})
+  return readWranglerSession()
+}
+function readWranglerSession(){
   const paths=['Library/Preferences/.wrangler/config/default.toml','.wrangler/config/default.toml','.config/.wrangler/config/default.toml'].map(p=>join(homedir(),p)).filter(existsSync)
   check(paths.length===1,'sesión Wrangler ausente o ambigua')
   const token=readFileSync(paths[0],'utf8').match(/^oauth_token\s*=\s*"([^"\r\n]+)"/m)?.[1]
@@ -42,7 +46,7 @@ async function request(token,method,path,payload){return readback(()=>requestOnc
 async function requestOnce(token,method,path,payload){
   check(method==='GET'&&!payload,'solo GET Cloudflare API; Stage App por Wrangler')
   let res=await fetch(BASE+path,{method,headers:{Authorization:token,...(payload?{'Content-Type':'application/json'}:{})},body:payload?JSON.stringify(payload):undefined,redirect:'error',signal:AbortSignal.timeout(method==='GET'?30000:120000)})
-  if(method==='GET'&&res.status===401&&!process.env.CLOUDFLARE_API_TOKEN){await res.arrayBuffer();res=await fetch(BASE+path,{method:'GET',headers:{Authorization:auth()},redirect:'error',signal:AbortSignal.timeout(30000)})}
+  if(!diagnostic&&method==='GET'&&res.status===401&&!process.env.CLOUDFLARE_API_TOKEN){await res.arrayBuffer();res=await fetch(BASE+path,{method:'GET',headers:{Authorization:auth()},redirect:'error',signal:AbortSignal.timeout(30000)})}
   const j=await res.json().catch(()=>null)
   check(res.ok&&j?.success===true,method+' '+path+' HTTP '+res.status+' codes '+(j?.errors||[]).map(e=>e.code).join(','))
   return j.result
@@ -224,11 +228,94 @@ async function stage(token,before,prepared){
  return verified
 }
 
+function safeFailure(error){
+ const message=String(error?.message||'')
+ if(message.startsWith('BLOCKED:'))return {reason:message.slice(9)}
+ const code=[error?.code,error?.cause?.code].find(value=>typeof value==='string'&&/^[A-Z0-9_]{1,40}$/.test(value))
+ return {
+  error:['Error','TypeError','SyntaxError','TimeoutError','AbortError'].includes(error?.name)?error.name:'Error',
+  ...(code?{code}:{}),
+  ...(Number.isInteger(error?.status)?{exitStatus:error.status}:{}),
+ }
+}
+function verifyGitScope(){
+ check(git('rev-parse',CANDIDATE+'^{commit}')===CANDIDATE,'falta candidato exacto')
+ const protectedChanged=git('diff','--name-only',ACTIVE_SOURCE,CANDIDATE,'--','api','functions','shared','package.json','package-lock.json','app/package.json','web/package.json','api/package.json','docs/releases')
+ check(!protectedChanged,'el candidato modifica archivos fuera del Stage App/Web')
+ const dependenciesChanged=git('diff','--name-only','HEAD',CANDIDATE,'--','package.json','package-lock.json','app/package.json','web/package.json','api/package.json')
+ check(!dependenciesChanged,'los manifiestos o el lockfile de HEAD difieren del candidato')
+}
+function journalSummary(){
+ return surfaces.map(({workspace})=>{
+  const log=workspace+'-deploy.private.log'
+  const raw=hasJournal(log)?readFileSync(join(DIR,log),'utf8'):''
+  return {
+   workspace,attempt:hasJournal(workspace+'-attempt.json'),
+   uploaded:hasJournal(workspace+'-uploaded.json'),
+   deployLog:hasJournal(log),deployLogBytes:Buffer.byteLength(raw),
+   indicators:[
+    [/Unknown argument|Unknown option/i,'opción de Wrangler no reconocida'],
+    [/not a git repository/i,'Wrangler no encontró un repositorio Git'],
+    [/unauthorized|not authenticated|authentication error/i,'autenticación rechazada'],
+    [/certificate|ETIMEDOUT|ECONNRESET|ENOTFOUND|failed to fetch/i,'fallo de red o TLS'],
+    [/Uploading Functions bundle/i,'Wrangler inició carga de Functions'],
+    [/Deployment complete/i,'Wrangler informó despliegue completo'],
+   ].filter(([pattern])=>pattern.test(raw)).map(([,label])=>label),
+  }
+ })
+}
+async function diagnose(){
+ const report=(step,status,detail={})=>console.log(JSON.stringify({result:'R4_UX_R3_DIAGNOSTIC',step,status,...detail}))
+ async function probe(step,fn){
+  try{
+   const value=await fn()
+   report(step,'PASS',value?.detail)
+   return value
+  }catch(error){
+   report(step,'BLOCKED',safeFailure(error))
+   process.exitCode=1
+   return undefined
+  }
+ }
+ await probe('registro-local',()=>({detail:{prepared:hasJournal('prepared.json'),baseline:hasJournal('baseline.private.json'),completed:hasJournal('stage-pass.json'),projects:journalSummary()}}))
+ await probe('git-alcance',verifyGitScope)
+ await probe('wrangler-instalado',()=>check(existsSync(join(ROOT,'node_modules/.bin/wrangler')),'Wrangler no está instalado'))
+ const ci=await probe('ci-candidato',async()=>({detail:{run:await verifyCI()}}))
+ const session=await probe('sesión-oauth-local',()=>({token:readWranglerSession()}))
+ const local=await probe('artefactos-locales',()=>{
+  const receipt=load('prepared.json')
+  check(receipt.candidate===CANDIDATE,'candidato del journal distinto')
+  if(ci)check(receipt.ciRun===ci.detail.run,'CI del journal distinta')
+  const prepared=surfaces.map(inspectBuild)
+  check(equal(receipt.prepared,prepared),'artefactos preparados distintos del journal')
+  return {prepared}
+ })
+ if(!session)return
+ const get=p=>requestOnce(session.token,'GET',p)
+ await Promise.all(surfaces.map(surface=>probe('inventario-'+surface.workspace,async()=>{
+  const deployments=await listBranchDeployments(get,surface.project)
+  const detail={project:surface.project,deployments:deployments.map(row=>({
+   id:row.id,status:row.latest_stage?.status,commit:row.deployment_trigger?.metadata?.commit_hash,
+  }))}
+  report('resultados-'+surface.workspace,'OBSERVED',detail)
+  check(deployments.length<=1,'más de un deployment en la rama')
+  if(deployments.length===1&&local){
+   const build=local.prepared.find(item=>item.workspace===surface.workspace)
+   await verifyDeployment(get,build,deployments[0].id)
+  }
+  const attempt=journalSummary().find(item=>item.workspace===surface.workspace)
+  check(deployments.length||!attempt.attempt&&!attempt.uploaded&&!attempt.deployLog,'intento local sin deployment visible')
+ })))
+ await probe('baseline-remota',async()=>{
+  const before=await live(session.token)
+  check(equal(load('baseline.private.json'),before),'baseline remota distinta del journal')
+  return {detail:{preview:before.proof.preview.version,production:before.proof.production.version}}
+ })
+}
+
 async function main(){
  check(process.argv.length===3&&(offline||resume||process.argv[2]==='AUTORIZO STAGE R4 UX R3 PREVIEW'),'autorización Stage requerida')
- check(git('rev-parse',CANDIDATE+'^{commit}')===CANDIDATE,'falta candidato exacto')
- git('diff','--exit-code',ACTIVE_SOURCE,CANDIDATE,'--','api','functions','shared','package.json','package-lock.json','app/package.json','web/package.json','api/package.json','docs/releases')
- git('diff','--exit-code','HEAD',CANDIDATE,'--','package.json','package-lock.json','app/package.json','web/package.json','api/package.json')
+ verifyGitScope()
  check(existsSync(join(ROOT,'node_modules/.bin/wrangler')),'dependencias bloqueadas o ausentes')
  if(offline){console.log(JSON.stringify({result:'R4_UX_R3_LOCAL_PREPARED',candidate:CANDIDATE,surfaces:prepare()},null,2));return}
  check(!['CLOUDFLARE_API_TOKEN','CF_API_TOKEN','CLOUDFLARE_API_KEY','CF_API_KEY'].some(k=>process.env[k]),'usar OAuth habitual')
@@ -272,4 +359,9 @@ async function main(){
  else save('stage-pass.json',result)
  console.log(JSON.stringify(result,null,2))
 }
-main().catch(e=>{const msg=String(e?.message||'');console.error(msg.startsWith('BLOCKED:')?msg:'BLOCKED: '+(e?.code||e?.name||'Error'));console.error('Evidence: '+DIR);process.exitCode=1})
+const run=diagnostic&&process.argv.length===3?diagnose:main
+run().catch(error=>{
+ console.error('BLOCKED: '+JSON.stringify(safeFailure(error)))
+ console.error('Evidence: '+DIR)
+ process.exitCode=1
+})
