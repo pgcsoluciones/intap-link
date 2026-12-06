@@ -1,9 +1,13 @@
 import {useEffect,useState} from 'react'
 import {apiGet} from '../../lib/api'
+import {isFreeDemoDelegationActive} from '../../lib/freeDemoDelegation'
+import {resolvePwaWelcomeRoute, type PwaWelcomeRoute} from '../../lib/pwa-welcome-route'
+import FreePwaHome, {type MeData} from './free/FreePwaHome'
 const routes=new Set(['/admin/free','/admin','/admin/sponsor','/admin/sponsored','/admin/sponsored/select','/admin/medical','/admin/sponsor/kawmed','/admin/accounts','/admin/free/onboarding/welcome'])
 export default function AccountHomeEntry(){
   const [choices,setChoices]=useState<Array<{kind:string;title:string;detail:string;route:string}>>([])
   const [error,setError]=useState('')
+  const [welcome,setWelcome]=useState<{me:MeData;home:PwaWelcomeRoute}|null>(null)
   useEffect(()=>{
     let alive=true
     // Neutral launch is not permission to resume an activation.
@@ -22,9 +26,18 @@ export default function AccountHomeEntry(){
       }
       const route=String(home.data?.route||'')
       if(!routes.has(route))throw Error('No pudimos verificar la ruta de tu cuenta.')
+      // Only the installed-app entry restores the welcome UI. Keep normal
+      // neutral routing, selectors, and delegated demo flows unchanged.
+      const isPwaEntry=new URLSearchParams(window.location.search).get('source')==='pwa'
+      const resolved=isPwaEntry&&!isFreeDemoDelegationActive()?resolvePwaWelcomeRoute(home.data):null
+      if(resolved){
+        if(!me.data||typeof me.data!=='object')throw Error('No pudimos verificar tu cuenta.')
+        setWelcome({me:me.data,home:resolved});return
+      }
       window.location.replace(route)
     }).catch(e=>{if(alive)setError(e instanceof Error?e.message:'No pudimos verificar tu cuenta.')})
     return()=>{alive=false}
   },[])
+  if(welcome)return <FreePwaHome resolvedAccount={welcome}/>
   return <main className="min-h-screen bg-slate-50 px-5 py-8"><section className="mx-auto max-w-md rounded-3xl border bg-white p-6"><h1 className="text-2xl font-black">{choices.length?'Elige tu presentación':'Verificando tu cuenta Kawvo'}</h1>{choices.map(x=><a key={x.kind} href={x.route} className="mt-4 block min-h-11 rounded-xl border p-4"><strong>{x.title}</strong><p className="break-all text-sm text-slate-600">{x.detail}</p></a>)}{error&&<p role="alert" className="mt-4 text-sm text-rose-700">{error}</p>}</section></main>
 }
