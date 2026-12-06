@@ -6,7 +6,7 @@ import {existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync} from 'n
 import {homedir} from 'node:os'
 import {join} from 'node:path'
 const BASE='588800b037baf3f86111bedf224bbc71da561f21'
-const CANDIDATE='665a6ac459f16d916903ee00134d47516c005313'
+const CANDIDATE='12e758cedd3953cda29bb42d6c9be86ee3eb35e0'
 const ACCOUNT='adf4d5ebb625fed2c32e38cef57a6319'
 const PROD='1fb7c82f-65b5-488e-9401-3023bc30e7c7'
 const PROJECT='intap-web2'
@@ -33,11 +33,16 @@ function cmd(binary,args,cwd=root,label){
   throw Error('BLOCKED: '+(label||binary)+'; revisar evidencia privada; no repetir despliegue a ciegas')
  }
 }
-const git=(...args)=>cmd('git',args)
+let gitSequence=0
+const git=(...args)=>{
+ const label='git-'+String(++gitSequence).padStart(2,'0')+'-'+args[0]+'.log'
+ return cmd('git',args,root,label)
+}
 const projectPath='/pages/projects/'+PROJECT
 async function main(){
+ console.log('EVIDENCIA PRIVADA:',dir)
  check(process.argv.includes('--deploy-preview'),'modo Preview obligatorio')
- check(!existsSync(attemptMarker),'ya existe intento de stage; reconciliar evidencia antes de repetir')
+ check(!existsSync(attemptMarker)&&!existsSync(join(logs,'pwa-home-01-stage-665a6ac459f1.attempt.json')),'ya existe intento de stage; reconciliar evidencia antes de repetir')
  check(process.version==='v22.12.0','Node 22.12.0 requerido')
  check(existsSync(wrangler),'Wrangler local ausente')
  check(git('ls-remote','github','refs/heads/main').split(/\s+/)[0]===BASE,'main remoto cambió')
@@ -64,9 +69,9 @@ async function main(){
   check(p.source?.config?.production_deployments_enabled===false,'auto deploy productivo activo o indeterminado')
  }
  validateProject(await cf(projectPath))
- console.log('EVIDENCIA PRIVADA:',dir)
+ console.log('PREFLIGHT_GIT_AND_PROJECT_PASS')
  console.log('BUILD App Preview')
- cmd('git',['worktree','add','--detach',source,CANDIDATE])
+ cmd('git',['worktree','add','--detach',source,CANDIDATE],root,'git-worktree.log')
  cmd('npm',['ci','--no-audit','--no-fund'],source,'npm-ci.log')
  console.log(cmd('node',['scripts/test-p0-home-entry.mjs'],source,'pwa-test.log'))
  cmd('npm',['run','build:preview','-w','app'],source,'app-build.log')
