@@ -2,7 +2,7 @@
 // PWA-HOME-01: immutable App Pages Preview ONLY. No Worker/official Preview frontdoor/D1/Web/production writes.
 import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync} from 'node:fs'
+import {existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, symlinkSync} from 'node:fs'
 import {homedir} from 'node:os'
 import {join} from 'node:path'
 const BASE='588800b037baf3f86111bedf224bbc71da561f21'
@@ -72,7 +72,19 @@ async function main(){
  console.log('PREFLIGHT_GIT_AND_PROJECT_PASS')
  console.log('BUILD App Preview')
  cmd('git',['worktree','add','--detach',source,CANDIDATE],root,'git-worktree.log')
- cmd('npm',['ci','--no-audit','--no-fund'],source,'npm-ci.log')
+ // Reuse the dependency tree already used for the successful R4 production build.
+ // Do not reinstall or alter the operator's packages; the candidate changes no dependency manifests.
+ const manifests=['package.json','package-lock.json','app/package.json','web/package.json','api/package.json']
+ git('diff','--exit-code','HEAD',CANDIDATE,'--',...manifests)
+ git('diff','--exit-code','HEAD','--',...manifests)
+ for(const rel of manifests)check(readFileSync(join(root,rel)).equals(readFileSync(join(source,rel))),'manifest local distinto: '+rel)
+ check(existsSync(join(root,'node_modules','typescript','package.json')),'dependencias TypeScript locales ausentes')
+ for(const rel of ['node_modules','app/node_modules','web/node_modules','api/node_modules']){
+  const from=join(root,rel),to=join(source,rel)
+  if(existsSync(from)&&!existsSync(to))symlinkSync(from,to,'dir')
+ }
+ check(existsSync(join(source,'node_modules','typescript','package.json')),'dependencias no disponibles para candidato')
+ console.log('DEPENDENCIES_REUSED_PASS; lockfile y manifests idénticos; sin instalación')
  console.log(cmd('node',['scripts/test-p0-home-entry.mjs'],source,'pwa-test.log'))
  cmd('npm',['run','build:preview','-w','app'],source,'app-build.log')
  check(cmd('git',['rev-parse','HEAD'],source)===CANDIDATE&&cmd('git',['status','--porcelain','--untracked-files=no'],source)==='','fuente cambió durante build')
