@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import { apiGet, apiPost } from '../../../lib/api'
 import { AGENDA_SOUND_KEY, playAgendaNotificationCue, syncServiceWorkerPreference, unlockAgendaNotificationAudio } from '../../notifications/PwaNotificationBridge'
 
-type MeData = {
+import type { PwaWelcomeRoute } from '../../../lib/pwa-welcome-route'
+
+export type MeData = {
   name?: string | null
   email?: string | null
   slug?: string | null
@@ -40,11 +42,13 @@ const SOUND_OPTIONS=[
   {value:'silent',label:'Sin sonido',detail:'Usa vibración cuando el dispositivo lo permite'},
 ]
 
-export default function FreePwaHome() {
+type ResolvedAccount = { me: MeData; home: PwaWelcomeRoute }
+
+export default function FreePwaHome({resolvedAccount}: {resolvedAccount?: ResolvedAccount} = {}) {
   const navigate = useNavigate()
-  const [me, setMe] = useState<MeData | null>(null)
-  const [home, setHome] = useState<HomeRouteData | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [me, setMe] = useState<MeData | null>(resolvedAccount?.me ?? null)
+  const [home, setHome] = useState<HomeRouteData | null>(resolvedAccount?.home ?? null)
+  const [loading, setLoading] = useState(!resolvedAccount)
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [unread, setUnread] = useState(0)
   const [sound, setSound] = useState(()=>localStorage.getItem(AGENDA_SOUND_KEY)||'agenda')
@@ -61,7 +65,7 @@ export default function FreePwaHome() {
   }
 
   useEffect(() => {
-    Promise.all([
+    if(!resolvedAccount)Promise.all([
       apiGet('/me').catch(()=>null),
       apiGet('/me/home-route').catch(()=>null),
     ]).then(([meJson,routeJson]:any[])=>{
@@ -79,7 +83,7 @@ export default function FreePwaHome() {
     window.addEventListener('kawvo:pwa-notifications',onChanged)
     window.addEventListener('kawvo:notifications-changed',onChanged)
     return()=>{window.removeEventListener('kawvo:pwa-notifications',onChanged);window.removeEventListener('kawvo:notifications-changed',onChanged)}
-  }, [])
+  }, [resolvedAccount])
 
   const logout = async () => {
     try { await apiPost('/auth/logout', {}) } catch { /* ignore */ }
@@ -87,8 +91,8 @@ export default function FreePwaHome() {
   }
 
   const webUrl = (import.meta.env.VITE_WEB_URL ?? 'https://intaprd.com').replace(/\/$/,'')
-  const publicUrl = home?.public_route ? `${webUrl}${home.public_route}` : me?.slug ? `${webUrl}/${encodeURIComponent(me.slug)}` : ''
-  const manageRoute=home?.route||'/admin/free'
+  const publicUrl = home?.public_route ? `${webUrl}${home.public_route}` : !resolvedAccount && me?.slug ? `${webUrl}/${encodeURIComponent(me.slug)}` : ''
+  const manageRoute=resolvedAccount?.home.route||(home?.route||'/admin/free')
   const agendaRoute=home?.agenda_route||''
   const displayName = String(me?.name || '').trim() || String(me?.email || '').trim() || 'Kawvo'
   const agendaUnread=useMemo(()=>notifications.filter(item=>['sponsored_appointment_request','free_appointment_request'].includes(item.type)&&!item.read_at).length,[notifications])
@@ -127,7 +131,7 @@ export default function FreePwaHome() {
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-[12px] font-black uppercase tracking-[0.16em] text-cyan-700">KAWVO</p>
-              <h1 className="mt-1 text-2xl font-black tracking-[-0.04em]">Hola, {displayName} 👋</h1>
+              <h1 className="mt-1 break-words text-2xl font-black tracking-[-0.04em]">Hola, {displayName} 👋</h1>
             </div>
             {unread>0&&<span className="grid min-w-8 h-8 place-items-center rounded-full bg-red-600 px-2 text-xs font-black text-white">{unread}</span>}
           </div>
@@ -135,7 +139,7 @@ export default function FreePwaHome() {
           <p className="mt-5 text-base font-semibold leading-7 text-slate-600">¿Qué quieres hacer?</p>
 
           <div className="mt-5 space-y-3">
-            <button type="button" onClick={() => navigate(manageRoute)} className="w-full rounded-[22px] border border-cyan-200 bg-cyan-50 p-4 text-left transition active:scale-[0.99]">
+            <button type="button" onClick={() => resolvedAccount ? window.location.assign(manageRoute) : navigate(manageRoute)} className="w-full rounded-[22px] border border-cyan-200 bg-cyan-50 p-4 text-left transition active:scale-[0.99]">
               <div className="flex items-center gap-3">
                 <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-cyan-700 text-xl text-white">⚙</span>
                 <div><p className="text-base font-black text-slate-950">Administrar mi perfil</p><p className="mt-1 text-sm font-medium leading-5 text-slate-600">Edita tu información, imágenes, horario y configuración.</p></div>
@@ -159,7 +163,7 @@ export default function FreePwaHome() {
               </button>
               {agendaNotifications.length>0&&<div className="overflow-hidden rounded-[20px] border border-rose-100 bg-rose-50/60">
                 <div className="border-b border-rose-100 px-4 py-2 text-[11px] font-black uppercase tracking-[.12em] text-rose-700">Nuevas solicitudes</div>
-                {agendaNotifications.map(item=><button key={item.id} type="button" onClick={()=>window.location.assign(item.action_url||agendaRoute)} className="flex w-full items-start gap-3 border-b border-rose-100 px-4 py-3 text-left last:border-b-0">
+                {agendaNotifications.map(item=><button key={item.id} type="button" onClick={()=>window.location.assign(resolvedAccount ? agendaRoute : item.action_url||agendaRoute)} className="flex w-full items-start gap-3 border-b border-rose-100 px-4 py-3 text-left last:border-b-0">
                   <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-red-600"/>
                   <span className="min-w-0 flex-1"><strong className="block truncate text-sm text-slate-900">{item.title}</strong><span className="mt-1 line-clamp-2 block text-xs leading-5 text-slate-600">{item.message}</span></span><span className="text-lg text-slate-400">›</span>
                 </button>)}
