@@ -2,7 +2,7 @@
 // KAW-R4-GOOGLE-PROD. Config-only activation; owner authorized 2026-12-06.
 // Existing exact main, existing deployed artifact, 32 inherited bindings, +3 Google bindings.
 // No Pages upload, code changes, D1 writes, migration, routing changes or Preview changes.
-// Only actual ID-only Google test before staging; never print or persist credentials.
+// Only real ID-only Places and Maps Embed HTTP tests before staging; never print or persist credentials.
 // If an attempt marker exists, STOP and reconcile manually; never automatically retry.
 import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
@@ -127,7 +127,14 @@ async function providerTest(places,embed,request=fetch){
  need(r.ok,'Places API (New) rechazó la consulta IDs-only: HTTP '+r.status+'; revisar facturación/restricciones; no se modificó producción')
  const b=await r.json().catch(()=>null)
  need(b&&!b.error&&Array.isArray(b.places)&&b.places.length>0&&b.places.length<=5&&b.places.every(x=>typeof x.id==='string'&&/^[A-Za-z0-9_-]{1,1024}$/.test(x.id)),'respuesta real de Google sin IDs válidos')
- return {httpStatus:r.status,results:b.places.length,mask:'places.id',policy:'FREE_ONLY'}
+ const mapUrl=new URL('https://www.google.com/maps/embed/v1/place')
+ mapUrl.searchParams.set('key',embed)
+ mapUrl.searchParams.set('q','place_id:'+b.places[0].id)
+ const map=await request(mapUrl.href,{headers:{Referer:'https://app.intaprd.com/'},redirect:'manual',signal:AbortSignal.timeout(10000)})
+ need(map.ok&&/^text\/html/i.test(map.headers.get('content-type')||''),'Maps Embed rechazó la consulta desde el dominio productivo: HTTP '+map.status+'; producción intacta')
+ const html=await map.text()
+ need(html.length>0&&!/Google Maps Platform rejected your request|API key not valid|API project is not authorized|billing has not been enabled/i.test(html),'Maps Embed reportó rechazo; producción intacta')
+ return {httpStatus:r.status,results:b.places.length,mask:'places.id',policy:'FREE_ONLY',embedHttpStatus:map.status,embedReferrer:'https://app.intaprd.com/',mapVisual:'PENDING browser QA'}
 }
 function smoke(){
  const h=JSON.parse(run('curl',['-4','-fsS','--max-time','30','https://api.intaprd.com/api/health']))
@@ -148,7 +155,7 @@ function selfTest(){
  assert.throws(()=>verifyNew(old,{...v,modules:[{...modules[0],content_base64:'YXQ='}]},modules,id))
  assert.throws(()=>verifyNew(old,{...v,compatibility_date:'2026-01-02'},modules,id))
  assert.throws(()=>payload(old,modules,'test-only-places-1234567890','test-only-places-1234567890'))
- return (async()=>{const a=await providerTest('test-only-places-1234567890','test-only-embed-1234567890',async(url,options)=>{assert.equal(url,'https://places.googleapis.com/v1/places:searchText');assert.equal(options.headers['X-Goog-FieldMask'],'places.id');assert.equal(options.redirect,'manual');return new Response(JSON.stringify({places:[{id:'ChIJtest-only-id-12345'}]}),{status:200})});assert.equal(a.results,1);await assert.rejects(providerTest('test-only-places-1234567890','test-only-embed-1234567890',async()=>new Response('{}',{status:403})));console.log('SELF_TEST_PASS (mock only)')})()
+ return (async()=>{const a=await providerTest('test-only-places-1234567890','test-only-embed-1234567890',async(url,options)=>{if(url.startsWith('https://www.google.com/maps/embed/v1/place?')){assert.equal(options.headers.Referer,'https://app.intaprd.com/');assert.equal(new URL(url).searchParams.get('q'),'place_id:ChIJtest-only-id-12345');return new Response('<html>mock map</html>',{status:200,headers:{'Content-Type':'text/html'}})}assert.equal(url,'https://places.googleapis.com/v1/places:searchText');assert.equal(options.headers['X-Goog-FieldMask'],'places.id');assert.equal(options.redirect,'manual');return new Response(JSON.stringify({places:[{id:'ChIJtest-only-id-12345'}]}),{status:200})});assert.equal(a.results,1);assert.equal(a.embedHttpStatus,200);await assert.rejects(providerTest('test-only-places-1234567890','test-only-embed-1234567890',async()=>new Response('{}',{status:403})));await assert.rejects(providerTest('test-only-places-1234567890','test-only-embed-1234567890',async(url)=>url.startsWith('https://places.googleapis.com/')?new Response(JSON.stringify({places:[{id:'ChIJtest-only-id-12345'}]}),{status:200}):new Response('denied',{status:403})));console.log('SELF_TEST_PASS (mock only)')})()
 }
 async function main(){
  if(process.argv[2]==='--self-test')return selfTest()
@@ -178,7 +185,7 @@ async function main(){
  console.log('Introduce las dos claves existentes de Google Cloud. No se mostrarán ni se escribirán en disco.')
  const places=promptKey('Kawlink Places Backend'),embed=promptKey('Kawlink Maps Embed')
  const probe=await providerTest(places,embed);save('google-provider-pass-'+stamp+'.json',probe)
- console.log('GOOGLE_PLACES_REAL_PASS',probe.results,'IDs; FREE_ONLY')
+ console.log('GOOGLE_PLACES_REAL_PASS',probe.results,'IDs; FREE_ONLY');console.log('GOOGLE_EMBED_HTTP_PASS; visual QA pending')
  checkMain();need(traffic(await cf(deploymentsPath),ACTIVE)===baselineTraffic,'tráfico cambió antes de Stage');await pages(cf)
  marker('stage',{rollback:ACTIVE})
  const posted=await cf('/workers/workers/'+WORKER+'/versions?deploy=false','POST',payload(old,modules,places,embed))
