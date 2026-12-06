@@ -14,3 +14,6 @@ Evidence: operator terminal output received in chat, using pinned OPS `9a6abf47b
 
 ## QA gate
 Use the official Preview host, not the production PWA or the isolated pages.dev stage. With an eligible single Free account, open the installed Preview PWA and confirm the original welcome, correct profile management/public profile and agenda where available. Close and reopen. Verify ordinary browser entry and account selectors remain intact; check eligible Basic/Plus and sponsored flows when test accounts exist. No real production data mutations. Report results by account kind and device before any integration or production release.
+
+## Owner acceptance — 2026-12-06
+Juan Luis reported: “si esta aprobasdo en movil en preview”. Mobile functional QA accepted by the owner on official Preview. Individual account types/test cases not separately reported; do not infer full matrix coverage. CI exact candidate run 47670412346 success; current main 588800b037baf3f86111bedf224bbc71da561f21, candidate ahead 6/behind 0. Integration and production deployment remain separate authorization gates.
