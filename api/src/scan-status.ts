@@ -1,6 +1,7 @@
 import app from './index'
 import { cookieNames, isPreviewEnvironment } from './lib/cookies'
 import { isPublicCodeShape } from './artifacts'
+import { kitRedirectPath, isKitDestination } from './kit-destinations'
 
 function configuredWebUrl(c: any): string {
   const fallback = isPreviewEnvironment(c.env) ? 'https://preview.intaprd.com' : 'https://intaprd.com'
@@ -52,11 +53,12 @@ app.post('/api/v1/public/artifacts/scan/status', async (c: any) => {
 
   const artifact = await c.env.DB.prepare(
     `SELECT a.id, a.public_code, di.display_code, a.product_type, a.status, a.owner_user_id, a.profile_id,
-            p.slug AS profile_slug, p.user_id AS profile_user_id, p.is_active AS profile_is_active, p.is_published AS profile_is_published,
+            km.destination AS kit_destination, p.slug AS profile_slug, p.user_id AS profile_user_id, p.is_active AS profile_is_active, p.is_published AS profile_is_published,
             tm.id AS team_member_id, tm.user_id AS team_member_user_id, tm.status AS team_member_status, tm.admin_role AS team_admin_role,
             tw.id AS team_id, tw.name AS team_name, tw.master_profile_id AS team_master_profile_id,
             mp.slug AS team_master_slug, mp.name AS team_master_name
        FROM intap_artifacts a
+       LEFT JOIN artifact_kit_metadata km ON km.artifact_id=a.id
        LEFT JOIN artifact_display_identifiers di ON di.artifact_id=a.id
        LEFT JOIN profiles p ON p.id = a.profile_id
        LEFT JOIN team_members tm ON tm.artifact_id = a.id
@@ -111,7 +113,7 @@ app.post('/api/v1/public/artifacts/scan/status', async (c: any) => {
     const profileIsPublished = Number((artifact as any).profile_is_published) === 1
 
     if (profileSlug && profileIsActive && profileIsPublished) {
-      return c.json({ ok: true, state: 'activated', artifact: base, next_url: `${configuredWebUrl(c)}/${encodeURIComponent(profileSlug)}` })
+      return c.json({ ok: true, state: 'activated', artifact: base, next_url: configuredWebUrl(c) + kitRedirectPath(profileSlug, isKitDestination((artifact as any).kit_destination) ? (artifact as any).kit_destination : 'profile') })
     }
 
     if (profileSlug && profileIsActive && !profileIsPublished) {
