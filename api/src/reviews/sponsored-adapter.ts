@@ -1,4 +1,5 @@
 import {registerReviewRoutes,type ReviewRouteAdapter,type ReviewSubject} from './link-adapter'
+import {readReviewBusinessName} from './external-google'
 import {resolveOwnedSponsoredProfile,sponsoredProfileScope} from '../sponsored-profile-scope'
 import {sponsoredMultiProfileAccess,resolveSponsorMembership} from '../sponsored-multiprofile-access'
 import {readIntapSelection,matchesActiveIntapTab} from '../intap-active-account'
@@ -36,18 +37,20 @@ async function published(c:any,slug:string):Promise<ReviewSubject|null>{
 const adapter:ReviewRouteAdapter={
  privatePath:'/sponsored-profile/reviews/:profileId',publicPath:'/api/v1/public/sponsored/:slug/reviews',namespace:'p/',quotaPrefix:'sponsored:',
  owned,published,source:async(_c,p)=>p.id,
- settings:async(c,id)=>{
-  const row=await (c.env.DB as D1Database).prepare('SELECT enabled,google_review_url FROM sponsored_review_settings WHERE sponsored_profile_id=?').bind(id).first<{enabled:number;google_review_url:string}>()
-  return row?{enabled:Number(row.enabled)===1,googleReviewUrl:row.google_review_url}:{enabled:false,googleReviewUrl:''}
+ settings:async(c,id,includeBusiness=false)=>{
+  const row=await (c.env.DB as D1Database).prepare('SELECT enabled,google_review_url'+(includeBusiness?',google_review_business':'')+' FROM sponsored_review_settings WHERE sponsored_profile_id=?').bind(id).first<{enabled:number;google_review_url:string;google_review_business?:string}>()
+  const config=row?{enabled:Number(row.enabled)===1,googleReviewUrl:row.google_review_url}:{enabled:false,googleReviewUrl:''}
+  return includeBusiness?{...config,googleReviewBusinessName:readReviewBusinessName(row?.google_review_business,config.googleReviewUrl)}:config
  },
  address:async(c,p)=>{
   const row=await (c.env.DB as D1Database).prepare('SELECT address FROM sponsored_profiles WHERE id=? AND user_id=?').bind(p.id,p.user_id).first<{address:string|null}>()
   return String(row?.address||'')
  },
  statsSql:`SELECT event_type,COUNT(*) n FROM sponsored_review_events WHERE sponsored_profile_id=? AND event_type IN ('review_view','review_qr','review_click') AND created_at>=datetime('now',?) GROUP BY event_type`,
- saveSql:`INSERT INTO sponsored_review_settings(sponsored_profile_id,enabled,google_review_url)
- SELECT id,?,? FROM sponsored_profiles WHERE id=? AND user_id=? AND status IN ('draft','published')
- ON CONFLICT(sponsored_profile_id) DO UPDATE SET enabled=excluded.enabled,google_review_url=excluded.google_review_url,updated_at=datetime('now')`,
+ saveSql:`INSERT INTO sponsored_review_settings(sponsored_profile_id,enabled,google_review_url,google_review_business)
+ SELECT id,?,?,COALESCE(?,'') FROM sponsored_profiles WHERE id=? AND user_id=? AND status IN ('draft','published')
+ ON CONFLICT(sponsored_profile_id) DO UPDATE SET enabled=excluded.enabled,google_review_url=excluded.google_review_url,
+ google_review_business=CASE WHEN ? IS NULL AND sponsored_review_settings.google_review_url=excluded.google_review_url THEN sponsored_review_settings.google_review_business ELSE excluded.google_review_business END,updated_at=datetime('now')`,
  trackSql:`INSERT OR IGNORE INTO sponsored_review_events(id,sponsored_profile_id,event_type,target_id)
  SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sponsored_review_events WHERE sponsored_profile_id=? AND event_type=? AND target_id=?)`
 }
