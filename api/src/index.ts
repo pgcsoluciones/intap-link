@@ -1,3 +1,4 @@
+import { kitRedirectPath, isKitDestination } from './kit-destinations'
 import { readIntapSelection, matchesActiveIntapTab } from './intap-active-account'
 import { registerLinkReviewRoutes } from './reviews/link-adapter'
 import { registerSponsoredReviewRoutes } from './reviews/sponsored-adapter'
@@ -868,9 +869,10 @@ app.get('/api/v1/public/artifacts/:publicCode/resolve', async (c) => {
 
   const row = await c.env.DB.prepare(
     `SELECT a.public_code, a.status, a.profile_id,
-            p.slug, p.is_active, p.is_published
+            p.slug, p.is_active, p.is_published, km.destination AS kit_destination
        FROM intap_artifacts a
        LEFT JOIN profiles p ON p.id = a.profile_id
+       LEFT JOIN artifact_kit_metadata km ON km.artifact_id = a.id
       WHERE a.public_code = ? LIMIT 1`
   ).bind(publicCode).first()
 
@@ -894,7 +896,7 @@ app.get('/api/v1/public/artifacts/:publicCode/resolve', async (c) => {
     data: {
       public_code: publicCode,
       profile_id: artifact.profile_id,
-      redirect_path: `/${encodeURIComponent(String(artifact.slug))}`,
+      redirect_path: kitRedirectPath(String(artifact.slug), isKitDestination(artifact.kit_destination) ? artifact.kit_destination : 'profile'),
     },
   }, 200, {
     'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
