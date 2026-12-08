@@ -1,0 +1,2 @@
+# R4-REV-03 — QR delivery
+Owner authorized correction after iOS data: viewer screenshot. Preserve PNG, destinations, publication gates, attribution and existing modal layouts. Share and download use one browser file delivery helper across App/Web. No PDF generator, API, D1, R2 or dependencies. Native share targets are OS-controlled. CI and real iOS/PWA/desktop QA required; no production authorization. App and Web Preview require separate exact deployment evidence.

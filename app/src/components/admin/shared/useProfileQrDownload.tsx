@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { downloadQrPng, shareQrPng } from '../../../../../shared/qr-file-delivery'
 
 type Options = {
   targetUrl: string
@@ -43,13 +44,13 @@ export function useProfileQrDownload({targetUrl,filename,onFeedback,description=
   const current=qrPreview?.targetUrl===targetUrl&&qrPreview?.filename===filename?qrPreview:null
   const downloadQr=()=>{
     if(!current)return
-    const link=document.createElement('a')
-    link.href=current.png
-    link.download=current.filename
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    onFeedback('QR descargado.')
+    try {downloadQrPng(current.png,current.filename);onFeedback('Descarga solicitada.')}
+    catch {onFeedback('No pudimos descargar el QR.')}
+  }
+  const shareQr=async()=>{
+    if(!current)return
+    try {await shareQrPng(current.png,current.filename,'Código QR Kawvo')}
+    catch {onFeedback('No pudimos compartir el QR.')}
   }
   const qrModal=current?createPortal(
     <div className="fixed inset-0 z-[140] flex items-end justify-center bg-slate-950/55 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label="Vista previa del código QR" onMouseDown={event=>{if(event.target===event.currentTarget)close()}}>
@@ -58,6 +59,7 @@ export function useProfileQrDownload({targetUrl,filename,onFeedback,description=
         <div className="mt-5 flex justify-center"><img src={current.png} alt={imageAlt} className="h-56 w-56 rounded-2xl border border-slate-200"/></div>
         <p className="mt-4 text-center text-sm leading-6 text-slate-500">{description}</p>
         <button type="button" onClick={downloadQr} className="mt-4 w-full rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white">Descargar código QR</button>
+        <button type="button" onClick={()=>void shareQr()} className="mt-2 w-full rounded-xl border px-4 py-3 text-sm font-bold">Compartir o guardar QR</button>
       </article>
     </div>,document.body):null
   return {qrBusy,previewQr,qrModal}
