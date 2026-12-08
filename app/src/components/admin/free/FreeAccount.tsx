@@ -9,6 +9,7 @@ import FreeProfileDangerZone from './FreeProfileDangerZone'
 import FreeSupportPanel from './FreeSupportPanel'
 import FreeAccountGuidedTour from './FreeAccountGuidedTour'
 import FreeExperienceSettings from './FreeExperienceSettings'
+import { useProfileQrDownload } from '../shared/useProfileQrDownload'
 import { isFreeDemoDelegationActive, clearFreeDemoDelegation } from '../../../lib/freeDemoDelegation'
 import { getKawvoShellReturn, isKawvoShellPreviewHost, KAWVO_SHELL_PREVIEW_ROUTE } from './KawvoShellReturn'
 
@@ -98,9 +99,6 @@ export default function FreeAccount() {
   const [teamContext, setTeamContext] = useState<TeamAdminContext>({ role: 'none' })
   const [unreadCount, setUnreadCount] = useState(0)
   const [shareFeedback, setShareFeedback] = useState('')
-  const [qrBusy, setQrBusy] = useState(false)
-  const [qrPreview, setQrPreview] = useState('')
-  const [showQrPreview, setShowQrPreview] = useState(false)
   const [showInvitePreview, setShowInvitePreview] = useState(false)
   const [pwaInstalled, setPwaInstalled] = useState(() => window.matchMedia('(display-mode: standalone)').matches || Boolean((window.navigator as any).standalone))
   const [pwaInstallReady, setPwaInstallReady] = useState(() => Boolean((window as any).__kawvoInstallPrompt))
@@ -112,6 +110,7 @@ export default function FreeAccount() {
 
   const webUrl = useMemo(() => (import.meta.env.VITE_WEB_URL ?? 'https://intaprd.com').replace(/\/$/, ''), [])
   const publicUrl = me?.slug ? `${webUrl}/${me.slug}` : ''
+  const {qrBusy,previewQr,qrModal}=useProfileQrDownload({targetUrl:publicUrl,filename:`kawvo-${me?.slug || 'perfil'}-qr.png`,onFeedback:setShareFeedback})
   const pwaInstallUrl = `${window.location.origin}/admin/free/home`
 
   useEffect(() => {
@@ -192,33 +191,6 @@ export default function FreeAccount() {
   const openNotifications = () => navigate('/admin/free/notifications?from=account',shellReturn?{state:shellReturn}:undefined)
   const openAccountSection = (path:string) => navigate(path,shellReturn?{state:{...shellReturn,kawvoShellViaAccount:true}}:undefined)
 
-  const previewQr = async () => {
-    if (!publicUrl || qrBusy) return
-    setQrBusy(true)
-    setShareFeedback('')
-    try {
-      const QRCode = await import('qrcode')
-      const dataUrl = await QRCode.toDataURL(publicUrl, { width: 1400, margin: 3, errorCorrectionLevel: 'H', color: { dark: '#111111', light: '#FFFFFF' } })
-      setQrPreview(dataUrl)
-      setShowQrPreview(true)
-    } catch {
-      setShareFeedback('No pudimos generar el QR en este momento.')
-    } finally {
-      setQrBusy(false)
-    }
-  }
-
-  const downloadQr = () => {
-    if (!qrPreview) return
-    const link = document.createElement('a')
-    link.href = qrPreview
-    link.download = `kawvo-${me?.slug || 'perfil'}-qr.png`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    setShareFeedback('QR descargado.')
-  }
-
   const inviteSenderName = String(me?.name || '').trim().split(/\s+/)[0] || 'un amigo'
   const invitationUrl = `https://nfc.kawvoia.com/invitacion?de=${encodeURIComponent(inviteSenderName)}`
 
@@ -296,16 +268,7 @@ export default function FreeAccount() {
   return (
     <>
       {avatarFile && <ImageCropModal file={avatarFile} aspectRatio={1} outputWidth={400} onSave={uploadAvatar} onCancel={() => setAvatarFile(null)} />}
-      {showQrPreview && qrPreview && (
-        <div className="fixed inset-0 z-[140] flex items-end justify-center bg-slate-950/55 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label="Vista previa del código QR" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowQrPreview(false) }}>
-          <article className="w-full max-w-[390px] rounded-[26px] bg-white p-5 shadow-2xl">
-            <div className="flex items-center justify-between"><h2 className="text-lg font-black">Tu código QR</h2><button type="button" onClick={() => setShowQrPreview(false)} className="rounded-full bg-slate-100 px-3 py-2 text-xs font-bold text-slate-600">Cerrar</button></div>
-            <div className="mt-5 flex justify-center"><img src={qrPreview} alt="Vista previa del código QR de tu perfil" className="h-56 w-56 rounded-2xl border border-slate-200" /></div>
-            <p className="mt-4 text-center text-sm leading-6 text-slate-500">Este QR abre directamente tu perfil Kawvo.</p>
-            <button type="button" onClick={downloadQr} className="mt-4 w-full rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white">Descargar código QR</button>
-          </article>
-        </div>
-      )}
+      {qrModal}
       {showPwaHelp && (
         <div className="fixed inset-0 z-[140] flex items-end justify-center bg-slate-950/55 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label="Cómo instalar Kawvo" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowPwaHelp(false) }}>
           <article className="w-full max-w-[390px] rounded-[26px] bg-white p-5 shadow-2xl">
