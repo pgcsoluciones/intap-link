@@ -51,6 +51,11 @@ INSERT INTO sponsored_profiles(id,sponsor_id,user_id,username,business_name,addr
 `
 try{
  execute([{script:fixture},{script:readFileSync(new URL('../docs/releases/kawvo-r4-proposed-migrations/sponsored-reviews.sql',import.meta.url),'utf8')},{script:readFileSync(new URL('../docs/releases/kawvo-r4-proposed-migrations/google-search-usage.sql',import.meta.url),'utf8')}])
+ // Exercise the additive migration against an existing linked row; no backfill.
+ run("INSERT INTO sponsored_review_settings(sponsored_profile_id,enabled,google_review_url) VALUES (?,1,?)",['b','https://g.page/r/Legacy123/review'])
+ execute([{script:readFileSync(new URL('../docs/releases/kawvo-r4-proposed-migrations/review-business-sponsored.sql',import.meta.url),'utf8')}])
+ assert.deepEqual(query("SELECT enabled,google_review_url,google_review_business FROM sponsored_review_settings WHERE sponsored_profile_id=?",['b']),[{enabled:1,google_review_url:'https://g.page/r/Legacy123/review',google_review_business:''}])
+ run("DELETE FROM sponsored_review_settings WHERE sponsored_profile_id=?",['b'])
  const bundled=await build({entryPoints:['api/src/reviews/sponsored-adapter.ts'],bundle:true,format:'esm',platform:'node',target:'node20',write:false})
  const {registerSponsoredReviewRoutes}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'))
  class Statement{
@@ -82,6 +87,17 @@ try{
  assert.equal((await call('GET',publicPath)).data.data,null)
  assert.equal((await call('PUT',privatePath,{body:a})).status,200)
  assert.equal((await call('PUT',privatePath,{...master,body:b})).status,200)
+ assert.equal((await call('PUT',privatePath,{body:{...a,googleReviewBusinessName:'Beneficiary shop'}})).status,200)
+ assert.equal((await call('PUT',privatePath,{...master,body:{...b,googleReviewBusinessName:'Master shop'}})).status,200)
+ assert.equal((await call('GET',privatePath)).data.data.googleReviewBusinessName,'Beneficiary shop')
+ assert.equal((await call('GET',privatePath,master)).data.data.googleReviewBusinessName,'Master shop')
+ assert.equal((await call('PUT',privatePath,{...master,id:'b',body:{...b,googleReviewBusinessName:'Intruder'}})).status,403)
+ assert.equal((await call('PUT',privatePath,{body:a})).status,200)
+ assert.equal((await call('GET',privatePath)).data.data.googleReviewBusinessName,'Beneficiary shop')
+ assert.equal((await call('PUT',privatePath,{body:{...a,googleReviewUrl:b.googleReviewUrl}})).status,200)
+ assert.equal((await call('GET',privatePath)).data.data.googleReviewBusinessName,'')
+ assert.equal((await call('GET',privatePath,master)).data.data.googleReviewBusinessName,'Master shop')
+ assert.equal((await call('PUT',privatePath,{body:a})).status,200)
  assert.equal((await call('GET',privatePath)).data.data.publicUrl,'https://preview.intaprd.com/p/benef-shop')
  assert.deepEqual((await call('GET',publicPath)).data.data,{googleReviewUrl:a.googleReviewUrl})
  assert.deepEqual((await call('GET',publicPath,{slug:'master-shop'})).data.data,{googleReviewUrl:b.googleReviewUrl})

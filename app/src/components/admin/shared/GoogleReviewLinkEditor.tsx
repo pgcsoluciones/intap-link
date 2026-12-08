@@ -3,7 +3,7 @@ import {apiPost} from '../../../lib/api'
 import {buildGoogleReviewUrl,normalizeGoogleReviewUrl,validGooglePlaceId,COUNTRY_CODES,countryName} from '../../../../../shared/google-review-link'
 
 export type GoogleSearchCapability={available:boolean;embedKey?:string;businessName?:string;address?:string}
-type Props={path:string;scopeQuery?:string;value:string;onChange:(value:string)=>void;searchDraft:string|null;onSearchDraftChange:(value:string|null)=>void;capability?:GoogleSearchCapability;disabled:boolean}
+type Props={path:string;scopeQuery?:string;value:string;onChange:(value:string)=>void;searchDraft:string|null;onSearchDraftChange:(value:string|null)=>void;capability?:GoogleSearchCapability;disabled:boolean;businessNameEnabled:boolean;reviewBusinessName:string;onReviewBusinessNameChange:(value:string)=>void}
 const inputClass='mt-1 min-h-11 w-full min-w-0 rounded-xl border border-slate-300 p-3 text-sm'
 const secondary='min-h-11 min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-800 disabled:opacity-50'
 const countries=COUNTRY_CODES.map(code=>({code,name:countryName(code)||code})).sort((a,b)=>a.name.localeCompare(b.name,'es'))
@@ -20,7 +20,7 @@ function mapsUrl(placeId:string,query:string){
 }
 
 /** App only. No searches until explicit submission; no Google calls from public profiles. */
-export default function GoogleReviewLinkEditor({path,scopeQuery='',value,onChange,searchDraft,onSearchDraftChange,capability,disabled}:Props){
+export default function GoogleReviewLinkEditor({path,scopeQuery='',value,onChange,searchDraft,onSearchDraftChange,capability,disabled,businessNameEnabled,reviewBusinessName,onReviewBusinessNameChange}:Props){
  const available=capability?.available===true&&Boolean(capability.embedKey)
  const mode=searchDraft===null?'manual':'search'
  const [billingBlocked,setBillingBlocked]=useState(false)
@@ -72,7 +72,7 @@ export default function GoogleReviewLinkEditor({path,scopeQuery='',value,onChang
   if(disabled||busy||!results?.includes(id))return
   const url=buildGoogleReviewUrl(id)
   if(!url)return
-  setSelected(id);onSearchDraftChange(url);setMessage('Enlace generado. Pruébalo y guarda la configuración.')
+  setSelected(id);onSearchDraftChange(url);if(businessNameEnabled)onReviewBusinessNameChange(businessName.trim());setMessage('Enlace generado. Pruébalo y guarda la configuración.')
  }
  const displayedUrl=mode==='manual'?value:(searchDraft||'')
  const safe=normalizeGoogleReviewUrl(displayedUrl.trim())
@@ -108,6 +108,10 @@ export default function GoogleReviewLinkEditor({path,scopeQuery='',value,onChang
     <p className="text-xs text-slate-600">Si el mapa no carga o no identifica bien la sucursal, abre Google Maps o refina la búsqueda.</p>
    </div>}
    {chosen&&<div className="space-y-2"><strong className="block text-sm">Establecimiento seleccionado</strong><iframe title="Mapa del establecimiento seleccionado" src={embedUrl(chosen,capability!.embedKey!)} width="100%" height="260" style={{border:0,minHeight:200}} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/><button type="button" className={secondary+' w-full'} disabled={disabled} onClick={resetSelection}>Cambiar establecimiento</button></div>}
+  </div>}
+  {businessNameEnabled&&safe&&<div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+   <label className="block text-sm font-semibold">Nombre del negocio vinculado<input className={inputClass+' bg-white'} value={reviewBusinessName} onChange={e=>onReviewBusinessNameChange(e.target.value)} maxLength={120} disabled={disabled||busy} placeholder="Ej. nombre del negocio o sucursal"/></label>
+   <p className="text-xs break-words text-slate-600">{reviewBusinessName.trim()?'Comprueba que el nombre corresponde al establecimiento de este enlace. Es un dato confirmado por ti, no obtenido de Google.':'Nombre pendiente de identificar. Puedes completarlo sin cambiar el enlace.'}</p>
   </div>}
   <label className="block text-sm font-semibold">{mode==='search'?'Enlace generado de Google':'Enlace oficial de Google'}<input value={displayedUrl} onChange={e=>{if(mode==='manual')onChange(e.target.value)}} type="url" maxLength={2048} placeholder={mode==='search'?'Se generará al seleccionar el establecimiento':'https://g.page/r/…/review'} className={inputClass} disabled={disabled||busy} readOnly={mode==='search'}/></label>
   {safe&&<div className="grid grid-cols-1 gap-2 sm:grid-cols-2"><a className={secondary+' flex items-center justify-center'} href={safe} target="_blank" rel="noopener noreferrer">Probar enlace</a><button type="button" className={secondary} onClick={async()=>{try{await navigator.clipboard.writeText(safe);setMessage('Enlace de Google copiado.')}catch{setMessage('No pudimos copiar. Selecciona el enlace.')}}}>Copiar enlace de Google</button></div>}

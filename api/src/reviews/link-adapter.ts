@@ -1,11 +1,11 @@
-import { normalizeGoogleReviewUrl, parseExternalReviewSettings, publicExternalReviews } from './external-google'
+import { normalizeGoogleReviewUrl, parseExternalReviewSettings, publicExternalReviews, parseReviewBusinessWrite, readReviewBusinessName } from './external-google'
 import { readIntapSelection, matchesActiveIntapTab } from '../intap-active-account'
 import { getEntitlements } from '../engine/entitlements'
 import { isPreviewEnvironment } from '../lib/cookies'
 import { googleSearchCapability,parseGoogleSearchInput,reserveGoogleSearch,searchGooglePlaces,GoogleSearchError } from './google-place-search'
 
 type LinkProfile = {id:string; name:string|null; slug:string; user_id:string; plan_id:string; is_active:number; is_published:number; template_id:string|null; email:string}
-type ReviewSettingsRow = {enabled:number; google_review_url:string}
+type ReviewSettingsRow = {enabled:number; google_review_url:string; google_review_business?:string}
 const moduleCode='reviews_google'
 // Base IDs used by the generic renderer; registered special templates remain excluded.
 const genericTemplates=new Set(['','intap_profile_v2','intap-v2','restaurante','servicios','eventos'])
@@ -61,9 +61,10 @@ async function publicReviewSource(c:any,p:LinkProfile):Promise<string|null>{
   if(!master||!await eligible(c,master)||await teamMembership(c,master.id))return null
   return master.id
 }
-async function settings(c:any,id:string){
-  const row=await (c.env.DB as D1Database).prepare('SELECT enabled,google_review_url FROM profile_review_settings WHERE profile_id=?').bind(id).first<ReviewSettingsRow>()
-  return row?{enabled:Number(row.enabled)===1,googleReviewUrl:row.google_review_url}:{enabled:false,googleReviewUrl:''}
+async function settings(c:any,id:string,includeBusiness=false){
+  const row=await (c.env.DB as D1Database).prepare('SELECT enabled,google_review_url'+(includeBusiness?',google_review_business':'')+' FROM profile_review_settings WHERE profile_id=?').bind(id).first<ReviewSettingsRow>()
+  const config=row?{enabled:Number(row.enabled)===1,googleReviewUrl:row.google_review_url}:{enabled:false,googleReviewUrl:''}
+  return includeBusiness?{...config,googleReviewBusinessName:readReviewBusinessName(row?.google_review_business,config.googleReviewUrl)}:config
 }
 function unavailable(c:any){return c.json({ok:false,error:'Reseñas no está disponible para esta cuenta.'},403)}
 function failed(c:any){return c.json({ok:false,error:'Reseñas no disponible temporalmente.'},503)}
@@ -80,7 +81,7 @@ export type ReviewRouteAdapter={
  owned:(c:any)=>Promise<ReviewSubject|null>;
  published:(c:any,slug:string)=>Promise<ReviewSubject|null>;
  source:(c:any,p:ReviewSubject)=>Promise<string|null>;
- settings:(c:any,id:string)=>Promise<{enabled:boolean;googleReviewUrl:string}>;
+ settings:(c:any,id:string,includeBusiness?:boolean)=>Promise<{enabled:boolean;googleReviewUrl:string;googleReviewBusinessName?:string}>;
  address:(c:any,p:ReviewSubject)=>Promise<string>;
  statsSql:string; saveSql:string; trackSql:string;
 }
@@ -89,9 +90,10 @@ const linkAdapter:ReviewRouteAdapter={
  owned:ownedProfile,published:publishedProfile,source:(c,p)=>publicReviewSource(c,p as LinkProfile),settings,
  address:async(c,p)=>{const contact=await (c.env.DB as D1Database).prepare('SELECT address FROM profile_contact WHERE profile_id=? LIMIT 1').bind(p.id).first<{address:string|null}>().catch(()=>null);return String(contact?.address||'')},
  statsSql:`SELECT event_type,COUNT(*) n FROM analytics WHERE profile_id=? AND event_type IN ('review_view','review_qr','review_click') AND created_at>=datetime('now',?) GROUP BY event_type`,
- saveSql:`INSERT INTO profile_review_settings(profile_id,enabled,google_review_url)
- SELECT id,?,? FROM profiles WHERE id=? AND user_id=? AND is_active=1
- ON CONFLICT(profile_id) DO UPDATE SET enabled=excluded.enabled,google_review_url=excluded.google_review_url,updated_at=datetime('now')`,
+ saveSql:`INSERT INTO profile_review_settings(profile_id,enabled,google_review_url,google_review_business)
+ SELECT id,?,?,COALESCE(?,'') FROM profiles WHERE id=? AND user_id=? AND is_active=1
+ ON CONFLICT(profile_id) DO UPDATE SET enabled=excluded.enabled,google_review_url=excluded.google_review_url,
+ google_review_business=CASE WHEN ? IS NULL AND profile_review_settings.google_review_url=excluded.google_review_url THEN profile_review_settings.google_review_business ELSE excluded.google_review_business END,updated_at=datetime('now')`,
  trackSql:`INSERT INTO analytics(id,profile_id,event_type,target_id)
  SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM analytics WHERE profile_id=? AND event_type=? AND target_id=?)`
 }
@@ -103,7 +105,7 @@ export function registerReviewRoutes(app:any,me:any,adapter:ReviewRouteAdapter){
     try{
       const p=await adapter.owned(c);if(!p)return unavailable(c)
       const days=Number(c.req.query('days')||30);if(!periods.has(days))return c.json({ok:false,error:'Período no válido.'},400)
-      const config=await adapter.settings(c,p.id)
+      const config=await adapter.settings(c,p.id,true)
       const rows=await (c.env.DB as D1Database).prepare(adapter.statsSql).bind(p.id,'-'+days+' days').all<{event_type:string;n:number}>()
       const count=(type:string)=>Number(rows.results.find(r=>r.event_type===type)?.n||0)
       const views=count('review_view'),clicks=count('review_click')
@@ -160,9 +162,10 @@ export function registerReviewRoutes(app:any,me:any,adapter:ReviewRouteAdapter){
       const p=await adapter.owned(c);if(!p)return unavailable(c)
       let raw:unknown;try{raw=await c.req.json()}catch{return c.json({ok:false,error:'JSON no válido.'},400)}
       const config=parseExternalReviewSettings(raw);if(!config)return c.json({ok:false,error:'Introduce un enlace oficial de reseñas de Google válido.'},400)
-      // Independent row; no template_data writes or link slots.
+      const business=parseReviewBusinessWrite(raw,config.googleReviewUrl);if(!business)return c.json({ok:false,error:'Introduce un nombre de negocio válido (hasta 120 caracteres) y su enlace.'},400)
+      // Independent row; no template_data writes or link slots. Old clients keep the label only for the same URL.
       const result=await (c.env.DB as D1Database).prepare(adapter.saveSql)
-        .bind(config.enabled?1:0,config.googleReviewUrl,p.id,p.user_id).run()
+        .bind(config.enabled?1:0,config.googleReviewUrl,business.encoded,p.id,p.user_id,business.encoded).run()
       if(!result.meta.changes)return unavailable(c)
       return c.json({ok:true,data:config})
     }catch{return failed(c)}

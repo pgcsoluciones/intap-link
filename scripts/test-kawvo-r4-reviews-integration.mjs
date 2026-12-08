@@ -58,6 +58,11 @@ INSERT INTO profile_contact VALUES('p1','Dirección de prueba');
 `
 try{
  execute([{script:fixture},{script:readFileSync(new URL('../docs/releases/kawvo-r4-proposed-migrations/review-settings.sql',import.meta.url),'utf8')},{script:readFileSync(new URL('../docs/releases/kawvo-r4-proposed-migrations/google-search-usage.sql',import.meta.url),'utf8')}])
+ // Exercise the additive migration against an existing linked row; no backfill.
+ run("INSERT INTO profile_review_settings(profile_id,enabled,google_review_url) VALUES (?,1,?)",['p1','https://g.page/r/Legacy123/review'])
+ execute([{script:readFileSync(new URL('../docs/releases/kawvo-r4-proposed-migrations/review-business-link.sql',import.meta.url),'utf8')}])
+ assert.deepEqual(query("SELECT enabled,google_review_url,google_review_business FROM profile_review_settings WHERE profile_id=?",['p1']),[{enabled:1,google_review_url:'https://g.page/r/Legacy123/review',google_review_business:''}])
+ run("DELETE FROM profile_review_settings WHERE profile_id=?",['p1'])
  const bundled=await build({entryPoints:['api/src/reviews/link-adapter.ts'],bundle:true,format:'esm',platform:'node',target:'node20',write:false})
  const {registerLinkReviewRoutes}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'))
  class Statement{
@@ -78,6 +83,28 @@ try{
  }
  const url='https://g.page/r/Cabc123/review'
  const config={enabled:true,googleReviewUrl:url}
+ // Name is private and tied to the exact URL, including old-client updates.
+ const label='Negocio confirmado por el propietario'
+ const otherUrl='https://g.page/r/Other123/review'
+ assert.equal((await call('PUT',ownerPath,{body:{...config,googleReviewBusinessName:label}})).status,200)
+ assert.equal((await call('GET',ownerPath)).data.data.googleReviewBusinessName,label)
+ assert.deepEqual((await call('GET',publicPath)).data.data,{googleReviewUrl:url})
+ assert.equal((await call('PUT',ownerPath,{body:config})).status,200)
+ assert.equal((await call('GET',ownerPath)).data.data.googleReviewBusinessName,label)
+ assert.equal((await call('PUT',ownerPath,{id:'p2',body:{...config,googleReviewBusinessName:'Otro'}})).status,403)
+ assert.equal((await call('PUT',ownerPath,{body:{...config,googleReviewBusinessName:'x'.repeat(121)}})).status,400)
+ assert.equal((await call('GET',ownerPath)).data.data.googleReviewBusinessName,label)
+ // Simulate older Worker after rollback, which only writes the URL.
+ run("UPDATE profile_review_settings SET google_review_url=? WHERE profile_id='p1'",[otherUrl])
+ assert.equal((await call('GET',ownerPath)).data.data.googleReviewBusinessName,'')
+ assert.equal((await call('PUT',ownerPath,{body:{...config,googleReviewUrl:otherUrl,googleReviewBusinessName:'Nueva sucursal'}})).status,200)
+ assert.equal((await call('GET',ownerPath)).data.data.googleReviewBusinessName,'Nueva sucursal')
+ assert.equal((await call('PUT',ownerPath,{body:config})).status,200)
+ assert.equal((await call('GET',ownerPath)).data.data.googleReviewBusinessName,'')
+ assert.equal((await call('PUT',ownerPath,{body:{...config,googleReviewBusinessName:label}})).status,200)
+ assert.equal((await call('PUT',ownerPath,{body:{...config,googleReviewBusinessName:''}})).status,200)
+ assert.equal((await call('GET',ownerPath)).data.data.googleReviewBusinessName,'')
+ run("DELETE FROM profile_review_settings WHERE profile_id='p1'")
  assert.equal((await call('GET',publicPath)).data.data,null)
  assert.equal((await call('GET',ownerPath)).data.data.enabled,false)
  assert.equal((await call('GET',ownerPath,{id:'p2'})).status,403)
