@@ -143,11 +143,11 @@ async function main(){
  need(webOutput.includes('Uploading Functions bundle'),'Web Functions no acreditadas');
  const webUrls=[...new Set(webOutput.match(/https:\/\/[a-f0-9]{8,}\.intap-link\.pages\.dev/g)||[])];need(webUrls.length===1,'URL Web ambigua');const webOrigin=webUrls[0];
  let wd;for(let i=0;i<12;i++){const found=cf(pp('intap-link')+'/deployments?env=preview&per_page=25').find(x=>x.url===webOrigin);if(found?.latest_stage?.status==='success'){wd=found;break}await new Promise(r=>setTimeout(r,5000))}
- need(wd?.environment==='preview'&&wd.uses_functions===true&&wd.deployment_trigger?.metadata?.branch===BRANCH&&wd.deployment_trigger?.metadata?.commit_hash===C&&webOrigin==='https://'+wd.id.slice(0,8)+'.intap-link.pages.dev','stage Web no acreditado');
+ need(wd?.environment==='preview'&&wd.latest_stage?.status==='success'&&wd.uses_functions===true&&wd.deployment_trigger?.metadata?.branch===BRANCH&&wd.deployment_trigger?.metadata?.commit_hash===C&&webOrigin==='https://'+wd.id.slice(0,8)+'.intap-link.pages.dev','stage Web no acreditado');
  need(eq(webLocal,served(webOrigin,'/')),'bytes Web Stage distintos');journal('web-pages-pass',{id:wd.id,webOrigin,webLocal});
  need(eq(baseline,protectedState(cf,OLD))&&eq(oldApp,served(APP))&&eq(oldWeb,served(WEB,'/')),'frontdoor cambió');protectedHttp();mainHead();
  journal('worker-upload-attempt',{origin,webOrigin});const v=cf('/workers/workers/'+WORKER+'/versions?deploy=false','POST',payload(old,mods,origin,webOrigin));
- need(v?.id&&v.id!==OLD,'version inactiva no acreditada');verifyNew(old,cf(vp(v.id)),mods,origin,webOrigin,v.id);journal('worker-inactive-pass',{id:v.id,origin});
+ need(v?.id&&v.id!==OLD,'version inactiva no acreditada');verifyNew(old,cf(vp(v.id)),mods,origin,webOrigin,v.id);journal('worker-inactive-pass',{id:v.id,origin,webOrigin});
  console.log('APP_WEB_POINTER_INACTIVE_PASS; API bytes identical',v.id);
  mainHead();need(eq(baseline,protectedState(cf,OLD)),'tráfico cambió antes de activar');protectedHttp();need(eq(oldApp,served(APP))&&eq(oldWeb,served(WEB,'/')),'frontdoor cambió antes de activar');
  journal('worker-activation-attempt',{id:v.id});cf(dp(WORKER),'POST',{strategy:'percentage',versions:[{version_id:v.id,percentage:100}]});
@@ -158,7 +158,7 @@ async function main(){
  for(const path of ['/api/v1/me/intapcard/accounts','/api/v1/me/home-route'])need(run('curl',['-4','-sS','--max-time','30','-o','/dev/null','-w','%{http_code}',APP+path])==='401','autoridad Preview sin sesión '+path);
  protectedHttp();const protectedAfter=protectedState(cf,v.id);
  need(protectedAfter.prod===baseline.prod,'deployment producción cambió');
- save('preview-pass.json',{candidate:C,worker:v.id,app:d.id,origin,web:wd.id,webOrigin,rollback:{worker:OLD,app:OLDAPP},production:PROD,webUpdated:true,apiBytesUnchanged:true,d1Untouched:true,qa:'PENDING authenticated'});
+ save('preview-pass.json',{candidate:C,worker:v.id,app:d.id,origin,web:wd.id,webOrigin,rollback:{worker:OLD,app:OLDAPP,web:OLDWEB},production:PROD,webUpdated:true,apiBytesUnchanged:true,d1Untouched:true,qa:'PENDING authenticated'});
  console.log('R4_REV_03_OFFICIAL_PREVIEW_PASS',APP);console.log('API_BYTES_D1_PRODUCTION_UNCHANGED; QA AUTENTICADO PENDIENTE');
 }
 main().catch(e=>{console.error(String(e.message||'').startsWith('BLOCKED:')?e.message:'BLOCKED: '+e.name);console.error('FASE:',phase,'; NO REPETIR SI EXISTE MARCADOR');if(dir)console.error('EVIDENCIA:',dir);process.exitCode=1});
