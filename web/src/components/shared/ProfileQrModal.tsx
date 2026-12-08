@@ -1,6 +1,7 @@
 import {useEffect,useId,useRef,useState,type CSSProperties} from 'react'
 import {FaAddressCard,FaQrcode,FaTimes,FaWhatsapp} from 'react-icons/fa'
 import '../free-profile/IntapLinkGratisRebuilt.css'
+import {downloadQrPng,shareQrPng} from '../../../../shared/qr-file-delivery'
 
 type Props={targetUrl:string;shareText:string;profileName:string;filename:string;subtitle?:string;kicker?:string;accent?:string;onClose:()=>void;onTrack?:(event:string,label:string)=>void}
 export default function ProfileQrModal({targetUrl,shareText,profileName,filename,subtitle='Escanea para abrir este perfil.',kicker='KAWVO LINK',accent,onClose,onTrack}:Props){
@@ -23,17 +24,12 @@ export default function ProfileQrModal({targetUrl,shareText,profileName,filename
  function download(){
   if(!png)return
   onTrack?.('qr_download','Descargar QR PNG')
-  const a=document.createElement('a');a.href=png;a.download=filename;document.body.appendChild(a);a.click();a.remove()
+  try{downloadQrPng(png,filename)}catch{setError('No pudimos descargar el QR.')}
  }
  async function photos(){
   if(!png)return
   onTrack?.('qr_save_photo','Guardar QR en fotos')
-  try{
-   const blob=await (await fetch(png)).blob()
-   const file=new File([blob],filename,{type:'image/png'})
-   if(navigator.share&&navigator.canShare?.({files:[file]})){await navigator.share({files:[file],title:'Código QR de '+profileName});return}
-  }catch(e){if(e instanceof Error&&e.name==='AbortError')return}
-  const a=document.createElement('a');a.href=png;a.download=filename;a.target='_blank';a.rel='noopener noreferrer';document.body.appendChild(a);a.click();a.remove()
+  try{await shareQrPng(png,filename,'Código QR de '+profileName)}catch{setError('No pudimos compartir el QR.')}
  }
  const whatsapp=()=>window.open('https://wa.me/?text='+encodeURIComponent(shareText),'_blank','noopener,noreferrer')
  const palette=accent?{'--ilx-surface':'#fff','--ilx-text':'#0f172a','--ilx-muted':'#64748b','--ilx-border':'#dbe4ee','--ilx-accent':accent,'--ilx-primary':accent,'--ilx-action':accent,'--ilx-on-action':'#fff'} as CSSProperties:undefined
@@ -42,8 +38,9 @@ export default function ProfileQrModal({targetUrl,shareText,profileName,filename
    <button type="button" className="ilx-modal-close" onClick={onClose} aria-label="Cerrar"><FaTimes/></button>
    <div className="ilx-qr-modal-body"><span className="ilx-qr-kicker">{kicker}</span><h2 id={title}>Código QR</h2><p>{subtitle}</p>
     {png?<div className="ilx-qr-image"><img src={png} alt={'Código QR de '+profileName}/></div>:<p role="status">{error||'Generando QR…'}</p>}
+    {png&&error&&<p role="status">{error}</p>}
     <strong className="ilx-qr-profile-name">{profileName}</strong>
-    <div className="ilx-qr-actions"><button type="button" disabled={!png} onClick={download}><FaQrcode/><span>Descargar PNG</span></button><button type="button" disabled={!png} onClick={()=>void photos()}><FaAddressCard/><span>Guardar en Fotos</span></button><button type="button" className="ilx-qr-whatsapp" onClick={whatsapp}><FaWhatsapp/><span>Compartir por WhatsApp</span></button></div>
+    <div className="ilx-qr-actions"><button type="button" disabled={!png} onClick={download}><FaQrcode/><span>Descargar PNG</span></button><button type="button" disabled={!png} onClick={()=>void photos()}><FaAddressCard/><span>Compartir o guardar QR</span></button><button type="button" className="ilx-qr-whatsapp" onClick={whatsapp}><FaWhatsapp/><span>Compartir por WhatsApp</span></button></div>
    </div>
   </article>
  </div>
