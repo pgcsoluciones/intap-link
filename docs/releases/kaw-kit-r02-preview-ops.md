@@ -1,0 +1,24 @@
+# KIT-R02 · OPS Preview
+
+El [PR #219](https://github.com/pgcsoluciones/intap-link/pull/219) valida el candidato
+`a7b182b0e12b98cc0d514435f46c29fe23d9e2b0` en
+[GitHub Actions](https://github.com/pgcsoluciones/intap-link/actions/runs/48317904751).
+El runner vive en una rama OPS separada y compila ese candidato desde un archivo Git.
+
+| Modo | Acción | Evidencia |
+| --- | --- | --- |
+| `--check` | Lee HEAD de KIT, Worker activo, bindings, proyecto Pages, bundle oficial e intentos locales. | `KAWLINK_KIT_R02_PREFLIGHT_PASS` |
+| `--stage` | Repite las comprobaciones, construye App y Worker, sube App al proyecto `intap-web2` en rama Preview y carga una versión de `intap-api-preview` sin asignarle tráfico. | `stage-pass.json` con SHA, versión preparada, rollback, orígenes y digests. |
+
+La carga conserva el origen Web, los recursos de Preview y las configuraciones heredadas del Worker KIT-R01.
+El lote utiliza el esquema ya aplicado. La versión prevista para rollback es
+`64257f2f-8a89-4b20-95ef-66de9c0675cf` y se confirma antes de subir.
+
+El agente revisa los recibos, confirma el candidato exacto y prepara la activación oficial como operación aparte.
+Si un upload tiene resultado ambiguo, se reconcilia el intento contra Cloudflare antes de emitir otro comando.
+
+## QA tras la activación oficial
+
+1. Generar un lote de prueba en Super Admin. Recargar, abrir un código desde el inventario paginado y verificar los enlaces Principal, BK y RS.
+2. Abrir los Excel individual y del lote completo. Confirmar que corresponden al producto y al lote original.
+3. Descargar e inspeccionar los QR en PNG y PDF vectorial. Escanear Principal, BK y RS desde un dispositivo móvil.
