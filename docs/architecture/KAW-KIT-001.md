@@ -40,3 +40,7 @@ B2_DYNAMIC_ARTIFACTS_HANDOFF_2026-08-11.md confirma resolución 302 no-store por
 - El Excel individual contiene los datos y enlaces del producto. El Excel del lote recupera los integrantes originales del recibo de generación o ampliación en `artifact_kit_requests`, con el estado vigente del inventario.
 - Cada enlace de la ficha permite copiarlo, abrirlo y descargar su QR en PNG o PDF vectorial. El PDF usa una página de 50 × 50 mm con un margen blanco de cuatro módulos.
 - Las lecturas reutilizan el permiso de inventario de Super Admin y el esquema existente.
+
+## Aclaración funcional del propietario — 2026-12-09
+
+La descarga, copia, impresión y reutilización de los QR BK y RS ya asociados a la cuenta es libre y repetible desde sus respectivas secciones, bajo la autoridad del propietario de la cuenta activa. No constituye ampliación, no consume inventario, no crea códigos ni dispositivos y no requiere autorización administrativa. La ampliación se reserva a productos físicos adicionales con identificadores independientes, asignados por Super Admin. Criterio de aceptación: las descargas repetidas conservan el enlace y no mutan inventario ni asociaciones; se mantiene el aislamiento entre cuentas.
