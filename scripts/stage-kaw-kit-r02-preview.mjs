@@ -114,14 +114,15 @@ async function main() {
     return readFileSync(paths[0], 'utf8').match(/^oauth_token\s*=\s*"([^"\r\n]+)"/m)?.[1]
   })()
   check(/^[A-Za-z0-9._~+/=-]+$/.test(token || ''), 'Sesión de Cloudflare no disponible o inválida.')
-  const api = (path, upload) => {
+  const apiResponse = (path, upload) => {
     const { status, body } = request('https://api.cloudflare.com/client/v4/accounts/' + account + path, { token, upload })
     let payload
     try { payload = JSON.parse(body) } catch {}
     check(status >= 200 && status < 300 && payload?.success === true,
       'Cloudflare HTTP ' + status + ' ' + path + ' códigos ' + JSON.stringify(payload?.errors?.map(error => error.code) || []))
-    return payload.result
+    return payload
   }
+  const api = (path, upload) => apiResponse(path, upload).result
   const versionsPath = '/workers/workers/' + worker + '/versions'
   const version = id => api(versionsPath + '/' + id + '?include=modules')
   function activeVersion() {
@@ -197,9 +198,15 @@ async function main() {
       'El intento de Pages corresponde a otra rama o candidato.')
     check(same(readReceipt('pages-stage.json'), { candidate, appOrigin: recoveredApp, assets }),
       'El recibo de Pages no coincide con el origen y los hashes esperados.')
-    const deployments = api('/pages/projects/intap-web2/deployments?env=preview&per_page=50')
-    check(Array.isArray(deployments), 'Lista de deployments de Pages inválida.')
-    const recorded = deployments.find(deployment => deployment.url?.replace(/\/$/, '') === recoveredApp)
+    const endpoint = '/pages/projects/intap-web2/deployments'
+    let recorded
+    // This is the pagination pattern used by the existing release runners.
+    for (let page = 1; page <= 25; page++) {
+      const { result: deployments, result_info: info } = apiResponse(page === 1 ? endpoint : endpoint + '?page=' + page)
+      check(Array.isArray(deployments), 'Lista de deployments de Pages inválida.')
+      recorded = deployments.find(deployment => deployment.url?.replace(/\/$/, '') === recoveredApp)
+      if (recorded || !deployments.length || (Number.isInteger(info?.total_pages) && page >= info.total_pages)) break
+    }
     const trigger = recorded?.deployment_trigger?.metadata
     check(recorded?.environment === 'preview' && recorded.latest_stage?.status === 'success' &&
       trigger?.branch === branch && trigger.commit_hash === candidate,

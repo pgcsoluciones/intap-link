@@ -19,6 +19,7 @@ El lote utiliza el esquema ya aplicado. La versión prevista para rollback es
 El agente revisa los recibos, confirma el candidato exacto y prepara la activación oficial como operación aparte.
 Si un upload tiene resultado ambiguo, se reconcilia el intento contra Cloudflare antes de emitir otro comando.
 Las peticiones HTTP del runner usan curl y reportan método, destino y código en caso de fallo. Los reintentos se limitan a las lecturas.
+La reconciliación de Pages usa el listado estándar del proyecto y el parámetro `page` para continuar cuando el origen inmutable está en otra página.
 
 ## QA tras la activación oficial
 
