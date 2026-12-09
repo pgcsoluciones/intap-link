@@ -82,32 +82,31 @@ app.post('/api/v1/me/artifacts/:id/reactivate', requireArtifactOwner, async (c: 
 })
 
 app.post('/api/v1/me/artifacts/:id/unlink', requireArtifactOwner, async (c: any) => {
-  const kit = await c.env.DB.prepare('SELECT artifact_id FROM artifact_kit_metadata WHERE artifact_id=?').bind(c.req.param('id')).first()
-  if (kit) return c.json({ok:false,error:'Producto de kit: reasignación no permitida por esta ruta.'},409)
-
   const userId = c.get('userId') as string
   const artifactId = String(c.req.param('id') || '')
   const artifact = await ownedArtifact(c, artifactId, userId)
   if (!artifact) return c.json({ ok: false, error: 'Producto no encontrado.' }, 404)
+  const kit = await c.env.DB.prepare('SELECT artifact_id FROM artifact_kit_metadata WHERE artifact_id=?').bind(artifactId).first()
+  if (kit) return c.json({ok:false,error:'Producto de kit: reasignación no permitida por esta ruta.'},409)
   if (await teamMembership(c, artifactId, userId)) {
     return c.json({ ok: false, error: 'Este producto pertenece a un Team y no puede desvincularse como producto independiente.' }, 409)
   }
   const status = String((artifact as any).status || '')
   if (status === 'revoked') return c.json({ ok: false, error: 'Este producto está revocado.' }, 409)
-  await c.env.DB.prepare(
-    `UPDATE intap_artifacts SET profile_id=NULL, status=CASE WHEN status='revoked' THEN status ELSE 'suspended' END, updated_at=datetime('now') WHERE id=? AND owner_user_id=?`,
+  const changed = await c.env.DB.prepare(
+    `UPDATE intap_artifacts SET profile_id=NULL, status=CASE WHEN status='revoked' THEN status ELSE 'suspended' END, updated_at=datetime('now') WHERE id=? AND owner_user_id=? AND status!='revoked' AND NOT EXISTS (SELECT 1 FROM artifact_kit_metadata km WHERE km.artifact_id=intap_artifacts.id)`,
   ).bind(artifactId, userId).run()
+  if (Number(changed.meta.changes || 0)!==1) return c.json({ok:false,error:'El producto cambió durante la operación.'},409)
   return c.json({ ok: true, data: { status: 'suspended', profile_id: null } })
 })
 
 app.post('/api/v1/me/artifacts/:id/link-current', requireArtifactOwner, async (c: any) => {
-  const kit = await c.env.DB.prepare('SELECT artifact_id FROM artifact_kit_metadata WHERE artifact_id=?').bind(c.req.param('id')).first()
-  if (kit) return c.json({ok:false,error:'Producto de kit: reasignación no permitida por esta ruta.'},409)
-
   const userId = c.get('userId') as string
   const artifactId = String(c.req.param('id') || '')
   const artifact = await ownedArtifact(c, artifactId, userId)
   if (!artifact) return c.json({ ok: false, error: 'Producto no encontrado.' }, 404)
+  const kit = await c.env.DB.prepare('SELECT artifact_id FROM artifact_kit_metadata WHERE artifact_id=?').bind(artifactId).first()
+  if (kit) return c.json({ok:false,error:'Producto de kit: reasignación no permitida por esta ruta.'},409)
   if (await teamMembership(c, artifactId, userId)) {
     return c.json({ ok: false, error: 'Este producto ya está vinculado a un Team.' }, 409)
   }
@@ -116,7 +115,8 @@ app.post('/api/v1/me/artifacts/:id/link-current', requireArtifactOwner, async (c
   const profile = await c.env.DB.prepare(`SELECT id, slug FROM profiles WHERE user_id=? AND is_active=1 LIMIT 1`).bind(userId).first()
   if (!profile) return c.json({ ok: false, error: 'Primero necesitas un perfil activo.' }, 409)
   const profileId = String((profile as any).id)
-  await c.env.DB.prepare(`UPDATE intap_artifacts SET profile_id=?, status='activated', updated_at=datetime('now') WHERE id=? AND owner_user_id=? AND status!='revoked'`).bind(profileId, artifactId, userId).run()
+  const changed = await c.env.DB.prepare(`UPDATE intap_artifacts SET profile_id=?, status='activated', updated_at=datetime('now') WHERE id=? AND owner_user_id=? AND status!='revoked' AND NOT EXISTS (SELECT 1 FROM artifact_kit_metadata km WHERE km.artifact_id=intap_artifacts.id)`).bind(profileId, artifactId, userId).run()
+  if (Number(changed.meta.changes || 0)!==1) return c.json({ok:false,error:'El producto cambió durante la operación.'},409)
   return c.json({ ok: true, data: { status: 'activated', profile_id: profileId, profile_slug: String((profile as any).slug || '') } })
 })
 
