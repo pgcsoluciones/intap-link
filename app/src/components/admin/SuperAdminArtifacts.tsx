@@ -18,6 +18,9 @@ type CreatedArtifact = {
 }
 
 type ArtifactItem = {
+  destination?: 'profile'|'banks'|'reviews'
+  kit_bound?: boolean
+  display_code?: string|null
   id: string
   public_code: string
   product_type: ProductType
@@ -75,6 +78,8 @@ const CODE_LABELS: Record<CodeStatus, string> = {
 }
 
 const PAGE_SIZE = 15
+
+function destinationLabel(value?: string) { return value==='banks'?'Cuentas bancarias':value==='reviews'?'Reseñas':'Presentación' }
 
 function productLabel(type: ProductType) {
   return PRODUCT_TYPES.find(item => item.value === type)?.label || 'Producto INTAP'
@@ -515,7 +520,7 @@ export default function SuperAdminArtifacts() {
                     <td className="p-3"><Badge>{STATUS_LABELS[item.status] || item.status}</Badge></td>
                     <td className="p-3"><Badge>{CODE_LABELS[item.activation_code_status || 'none']}</Badge>{item.activation_code_used_at && <div className="mt-1 text-[10px] text-slate-400">{formatDate(item.activation_code_used_at)}</div>}</td>
                     <td className="p-3"><div className="font-semibold">{item.owner_email || '—'}</div></td>
-                    <td className="p-3"><div className="font-semibold">{item.profile_slug ? `/${item.profile_slug}` : 'Sin perfil'}</div></td>
+                    <td className="p-3"><div className="font-semibold">{item.profile_slug ? `/${item.profile_slug}` : 'Sin perfil'}</div>{item.kit_bound && <p className="text-xs text-slate-500">{destinationLabel(item.destination)}</p>}</td>
                     <td className="p-3 text-xs text-slate-500">{formatDate(item.created_at)}</td>
                     <td className="p-3"><button onClick={() => { setRotatedCode(''); void openDetail(item) }} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-black text-slate-700">Gestionar</button></td>
                   </tr>
@@ -550,7 +555,7 @@ export default function SuperAdminArtifacts() {
               <InfoBox label="Activado" value={formatDate(selected.activated_at)} />
               <InfoBox label="Propietario" value={selected.owner_email || 'Sin propietario'} />
               <InfoBox label="Claim" value={formatDate(selected.claim_at)} />
-              <InfoBox label="Destino actual" value={selected.profile_slug ? `/${selected.profile_slug}` : 'Sin perfil'} />
+              <InfoBox label="Destino actual" value={selected.profile_slug ? `/${selected.profile_slug} · ${destinationLabel(selected.destination)}` : 'Sin perfil'} />
             </div>
 
             <div className="mt-6 rounded-2xl border border-slate-200 p-4">
@@ -561,9 +566,10 @@ export default function SuperAdminArtifacts() {
 
             <div className="mt-6 rounded-2xl border border-violet-200 bg-violet-50/50 p-4">
               <p className="text-sm font-black text-violet-950">Destino dinámico</p>
+              {selected.kit_bound && <p className="mt-2 text-sm font-bold">Producto de kit · {destinationLabel(selected.destination)}. No admite reasignación por esta ruta.</p>}
               <p className="mt-1 text-xs leading-5 text-violet-900/70">Cambiar el perfil no modifica el código público ni la URL programada en el producto.</p>
-              <select value={selectedProfileId} onChange={event => setSelectedProfileId(event.target.value)} className="mt-3 w-full rounded-xl border border-violet-200 bg-white px-3 py-3 text-sm"><option value="">Sin perfil vinculado</option>{profiles.map(profile => <option key={profile.id} value={profile.id}>/{profile.slug} · {profile.name || profile.email || 'Perfil'}</option>)}</select>
-              <button disabled={saving || !['activated', 'suspended'].includes(selected.status)} onClick={() => void saveProfile()} className="mt-3 w-full rounded-xl bg-violet-600 px-4 py-3 text-sm font-black text-white disabled:opacity-40">Guardar destino</button>
+              <select disabled={selected.kit_bound} value={selectedProfileId} onChange={event => setSelectedProfileId(event.target.value)} className="mt-3 w-full rounded-xl border border-violet-200 bg-white px-3 py-3 text-sm"><option value="">Sin perfil vinculado</option>{profiles.map(profile => <option key={profile.id} value={profile.id}>/{profile.slug} · {profile.name || profile.email || 'Perfil'}</option>)}</select>
+              <button disabled={saving || selected.kit_bound || !['activated', 'suspended'].includes(selected.status)} onClick={() => void saveProfile()} className="mt-3 w-full rounded-xl bg-violet-600 px-4 py-3 text-sm font-black text-white disabled:opacity-40">Guardar destino</button>
             </div>
 
             <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50/60 p-4">
