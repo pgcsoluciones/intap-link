@@ -32,3 +32,11 @@ B2_DYNAMIC_ARTIFACTS_HANDOFF_2026-08-11.md confirma resolución 302 no-store por
 - Pruebas HTTP locales: generación, autorización, idempotencia, ampliación y resolución.
 - Pendiente: CI del candidato, migración Preview, capacidad D1 remota, QA LINK-FIRST y selección de cuenta activa en interfaz.
 - No constituye autorización de merge ni despliegue a Producción.
+
+## Correctivo KIT-R02
+
+- En Super Admin, el código abre la ficha de inventario desde la generación, la ampliación y la lista paginada.
+- La ficha recupera los enlaces Principal, BK y RS de los kits base usando el registro persistido. Los productos de ampliación conservan su destino y enlace propios.
+- El Excel individual contiene los datos y enlaces del producto. El Excel del lote recupera los integrantes originales del recibo de generación o ampliación en `artifact_kit_requests`, con el estado vigente del inventario.
+- Cada enlace de la ficha permite copiarlo, abrirlo y descargar su QR en PNG o PDF vectorial. El PDF usa una página de 50 × 50 mm con un margen blanco de cuatro módulos.
+- Las lecturas reutilizan el permiso de inventario de Super Admin y el esquema existente.

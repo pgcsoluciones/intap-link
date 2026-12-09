@@ -1,25 +1,20 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { apiGet, apiPatch, apiPost } from '../../lib/api'
 import SuperAdminLayout from './SuperAdminLayout'
 import * as XLSX from 'xlsx'
+import { downloadQrFile, downloadQrPng } from '../../../../shared/qr-file-delivery'
+import { qrVectorPdf } from './shared/qr-vector-pdf'
 
 type ProductType = 'card' | 'ping' | 'bracelet' | 'keychain' | 'stand' | 'qr' | 'other'
 type ArtifactStatus = 'unassigned' | 'available' | 'activated' | 'suspended' | 'revoked'
 type CodeStatus = 'active' | 'used' | 'revoked' | 'expired' | 'none'
 
-type CreatedArtifact = {
-  id: string
-  public_code: string
-  kit_links: {principal:string;banks:string;reviews:string}
-  product_type: ProductType
-  status: ArtifactStatus
-  public_url: string
-  warning?: string
-}
+type KitLinks = { principal: string; banks: string; reviews: string }
 
 type ArtifactItem = {
   destination?: 'profile'|'banks'|'reviews'
   kit_bound?: boolean
+  kit_links?: KitLinks | null
   display_code?: string|null
   id: string
   public_code: string
@@ -41,6 +36,8 @@ type ArtifactItem = {
   claim_at?: string | null
   public_url?: string
 }
+
+type CreatedArtifact = ArtifactItem & { kit_links: KitLinks; public_url: string }
 
 type ProfileOption = {
   id: string
@@ -91,6 +88,28 @@ function formatDate(value?: string | null) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('es-DO')
 }
 
+function downloadArtifactsExcel(items: ArtifactItem[], filename: string) {
+  const rows = items.map(item => ({
+    'Código físico': item.display_code ?? '',
+    'Código público': item.public_code,
+    'Tipo de producto': productLabel(item.product_type),
+    'Destino': destinationLabel(item.destination),
+    'Enlace permanente': item.public_url ?? '',
+    'Código BK': item.kit_links ? 'bk-' + item.public_code : '',
+    'Enlace BK': item.kit_links?.banks ?? '',
+    'Código RS': item.kit_links ? 'rs-' + item.public_code : '',
+    'Enlace RS': item.kit_links?.reviews ?? '',
+    'Estado': STATUS_LABELS[item.status],
+    'Vencimiento': item.activation_code_expires_at ? formatDate(item.activation_code_expires_at) : '',
+    'Fecha de generación': item.created_at ? formatDate(item.created_at) : '',
+  }))
+  const workbook = XLSX.utils.book_new()
+  const worksheet = XLSX.utils.json_to_sheet(rows)
+  worksheet['!cols'] = [16, 20, 22, 22, 58, 20, 58, 20, 58, 16, 24, 24].map(wch => ({ wch }))
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Códigos INTAP')
+  XLSX.writeFile(workbook, filename)
+}
+
 export default function SuperAdminArtifacts() {
   const [productType, setProductType] = useState<ProductType>('card')
   const [expiresAt, setExpiresAt] = useState('')
@@ -108,6 +127,9 @@ export default function SuperAdminArtifacts() {
   const [productFilter, setProductFilter] = useState('')
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<ArtifactItem | null>(null)
+  const detailDialog = useRef<HTMLDialogElement>(null)
+  const detailRequest = useRef(0)
+  const [exportingBatch, setExportingBatch] = useState(false)
   const [selectedProfileId, setSelectedProfileId] = useState('')
   const [rotateExpiresAt, setRotateExpiresAt] = useState('')
   const [batchCount, setBatchCount] = useState(10)
@@ -179,6 +201,11 @@ export default function SuperAdminArtifacts() {
 
   useEffect(() => { void loadInventory() }, [])
   useEffect(() => { setPage(1) }, [productFilter])
+  const selectedId = selected?.id
+  useEffect(() => {
+    const dialog = detailDialog.current
+    if (selectedId && dialog && !dialog.open) dialog.showModal()
+  }, [selectedId])
 
   const stats = useMemo(() => ({
     total: artifacts.length,
@@ -271,26 +298,47 @@ export default function SuperAdminArtifacts() {
     await generateKits(Number(batchCount))
   }
 
-  function downloadBatchExcel() {
-    if (!batchResults.length) return
-    const rows = batchResults.map(item => ({
-      'Tipo de producto': productLabel(item.product_type),
-      'Código público': item.public_code,
-      'Enlace BK': item.kit_links.banks,
-      'Enlace RS': item.kit_links.reviews,
-      'URL física permanente': item.public_url,
-      'Estado': STATUS_LABELS[item.status],
-      'Vencimiento': expiresAt || '',
-      'Fecha de generación': new Date().toLocaleString('es-DO'),
-    }))
-    const workbook = XLSX.utils.book_new()
-    const worksheet = XLSX.utils.json_to_sheet(rows)
-    worksheet['!cols'] = [
-      { wch: 22 }, { wch: 18 }, { wch: 28 }, { wch: 48 },
-      { wch: 16 }, { wch: 22 }, { wch: 24 },
-    ]
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Códigos INTAP')
-    XLSX.writeFile(workbook, `intap-codigos-${productType}-${new Date().toISOString().slice(0, 10)}.xlsx`)
+  async function downloadBatchExcel(id: string) {
+    if (exportingBatch) return
+    setError('')
+    setExportingBatch(true)
+    try {
+      const json = await apiGet<{ ok: boolean; data?: { items: ArtifactItem[] }; error?: string }>(
+        `/superadmin/artifacts/${encodeURIComponent(id)}/batch`
+      )
+      const items = json.data?.items
+      if (!json.ok || !items?.length) throw new Error(json.error || 'No se pudo recuperar el lote.')
+      downloadArtifactsExcel(items, `kawlink-lote-${items[0].public_code}.xlsx`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo descargar el Excel del lote.')
+    } finally {
+      setExportingBatch(false)
+    }
+  }
+
+  function downloadCodeExcel(item: ArtifactItem) {
+    setError('')
+    try {
+      downloadArtifactsExcel([item], `kawlink-${item.public_code}.xlsx`)
+    } catch {
+      setError('No se pudo descargar el Excel del código.')
+    }
+  }
+
+  async function downloadArtifactQr(code: string, url: string, format: 'png' | 'pdf') {
+    setError('')
+    try {
+      const filename = `kawlink-${code}.${format}`
+      if (format === 'pdf') {
+        downloadQrFile(await qrVectorPdf(url), filename)
+      } else {
+        const { toDataURL } = await import('qrcode')
+        const png = await toDataURL(url, { width: 1400, margin: 4, errorCorrectionLevel: 'H' })
+        downloadQrPng(png, filename)
+      }
+    } catch {
+      setError(`No se pudo descargar el QR en ${format.toUpperCase()}.`)
+    }
   }
 
   async function copyValue(label: string, value: string) {
@@ -303,22 +351,33 @@ export default function SuperAdminArtifacts() {
     }
   }
 
-  async function openDetail(item: ArtifactItem) {
-    setError('')
-    setMessage('')
+  async function openDetail(id: string, refresh = false) {
+    const request = ++detailRequest.current
+    if (!refresh) {
+      setError('')
+      setMessage('')
+      setCopied('')
+      setRotateExpiresAt('')
+    }
     try {
-      const json: any = await apiGet(`/superadmin/artifacts/${item.id}`)
+      const json = await apiGet<{ ok: boolean; data?: ArtifactItem; error?: string }>(
+        `/superadmin/artifacts/${encodeURIComponent(id)}`
+      )
+      if (request !== detailRequest.current) return
       if (!json?.ok || !json?.data) throw new Error(json?.error || 'No se pudo abrir el producto.')
-      const detail = json.data as ArtifactItem
+      const detail = json.data
       setSelected(detail)
       setSelectedProfileId(detail.profile_id || '')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo abrir el producto.')
+      if (request === detailRequest.current) {
+        setError(err instanceof Error ? err.message : 'No se pudo abrir el producto.')
+      }
     }
   }
 
   async function saveProfile() {
     if (!selected || saving) return
+    const request = detailRequest.current
     setSaving(true)
     setError('')
     setMessage('')
@@ -327,7 +386,7 @@ export default function SuperAdminArtifacts() {
       if (!json?.ok) throw new Error(json?.error || 'No se pudo actualizar el destino.')
       setMessage('Destino dinámico actualizado. La URL física no cambió.')
       await loadInventory()
-      await openDetail({ ...selected, ...(json.data || {}) })
+      if (request === detailRequest.current) await openDetail(selected.id, true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo actualizar el destino.')
     } finally {
@@ -337,6 +396,7 @@ export default function SuperAdminArtifacts() {
 
   async function changeStatus(nextStatus: 'activated' | 'suspended' | 'revoked') {
     if (!selected || saving) return
+    const request = detailRequest.current
     setSaving(true)
     setError('')
     setMessage('')
@@ -345,7 +405,7 @@ export default function SuperAdminArtifacts() {
       if (!json?.ok) throw new Error(json?.error || 'No se pudo cambiar el estado.')
       setMessage(`Estado actualizado a ${STATUS_LABELS[nextStatus]}.`)
       await loadInventory()
-      await openDetail({ ...selected, ...(json.data || {}) })
+      if (request === detailRequest.current) await openDetail(selected.id, true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo cambiar el estado.')
     } finally {
@@ -356,6 +416,7 @@ export default function SuperAdminArtifacts() {
   async function rotateActivationCode() {
     if (!selected || saving) return
     if (!window.confirm('Se revocará cualquier código de activación todavía activo y se generará uno nuevo. ¿Continuar?')) return
+    const request = detailRequest.current
     setSaving(true)
     setError('')
     setMessage('')
@@ -366,7 +427,7 @@ export default function SuperAdminArtifacts() {
       if (!json?.ok) throw new Error(json?.error || 'No se pudo generar un nuevo código.')
       setMessage('Credencial interna renovada. El enlace público permanece igual.')
       await loadInventory()
-      await openDetail(selected)
+      if (request === detailRequest.current) await openDetail(selected.id, true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo generar un nuevo código.')
     } finally {
@@ -374,9 +435,18 @@ export default function SuperAdminArtifacts() {
     }
   }
 
+  const selectedLinks = selected ? [
+    { label: destinationLabel(selected.destination), code: selected.public_code, url: selected.public_url },
+    ...(selected.kit_links ? [
+      { label: 'Cuentas bancarias · BK', code: 'bk-' + selected.public_code, url: selected.kit_links.banks },
+      { label: 'Reseñas · RS', code: 'rs-' + selected.public_code, url: selected.kit_links.reviews },
+    ] : []),
+  ] : []
+
   return (
     <SuperAdminLayout
       currentSection="products"
+      responsive
       onNavigate={(section) => {
         if (section === 'products') return
         window.location.href = '/superadmin'
@@ -415,7 +485,8 @@ export default function SuperAdminArtifacts() {
           </fieldset>
           {kitPending && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm">Solicitud pendiente: {kitPending.quantity ?? ((kitPending.banks_quantity || 0)+(kitPending.reviews_quantity || 0))} producto(s). Reintenta la misma solicitud para evitar duplicados.</p>}
           <button type="button" disabled={kitBusy || (!kitPending && (!kitProfile || !Number.isInteger(kitBanks) || !Number.isInteger(kitReviews) || kitBanks<0 || kitReviews<0 || kitBanks+kitReviews<1 || kitBanks+kitReviews>25))} onClick={()=>void expandKit()} className="w-full rounded-xl bg-emerald-700 p-3 font-bold text-white disabled:opacity-50">{kitBusy?'Procesando…':kitPending?'Reintentar misma solicitud':'Confirmar ampliación'}</button>
-          {kitResults.map(item=><div key={item.id} className="rounded-xl border p-3 break-all"><strong>{item.display_code}</strong> · {item.destination}<p className="text-sm">{item.public_url}</p><button type="button" onClick={()=>void copyValue(item.id,item.public_url)} className="text-sm font-bold text-emerald-700">{copied===item.id?'Copiado':'Copiar enlace'}</button></div>)}
+          {kitResults.length > 0 && <button type="button" disabled={exportingBatch} onClick={() => void downloadBatchExcel(kitResults[0].id)} className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-50">Descargar Excel del lote completo</button>}
+          {kitResults.map(item=><div key={item.id} className="rounded-xl border p-3 break-all"><ArtifactCode code={item.display_code} onOpen={() => void openDetail(item.id)} /> · {destinationLabel(item.destination)}<p className="text-sm">{item.public_url}</p><button type="button" onClick={()=>void copyValue(item.id,item.public_url)} className="text-sm font-bold text-emerald-700">{copied===item.id?'Copiado':'Copiar enlace'}</button></div>)}
         </section>
 
         <section className="grid gap-6 lg:grid-cols-[1fr_.9fr]">
@@ -482,7 +553,13 @@ export default function SuperAdminArtifacts() {
               <ValueRow label="Cuentas bancarias · BK" value={created.kit_links.banks} actionLabel={copied==='bk'?'Copiado':'Copiar BK'} onAction={()=>void copyValue('bk',created.kit_links.banks)} />
               <ValueRow label="Reseñas · RS" value={created.kit_links.reviews} actionLabel={copied==='rs'?'Copiado':'Copiar RS'} onAction={()=>void copyValue('rs',created.kit_links.reviews)} />
               <ValueRow label="URL pública permanente" value={created.public_url} actionLabel={copied === 'url' ? 'Copiada' : 'Copiar URL'} onAction={() => void copyValue('url', created.public_url)} />
-              <div className="grid gap-3 sm:grid-cols-2"><InfoBox label="Código público" value={created.public_code} /><InfoBox label="Estado" value={STATUS_LABELS[created.status]} /></div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl bg-white p-4">
+                  <p className="text-[10px] font-black uppercase tracking-wide text-slate-400">Código público</p>
+                  <ArtifactCode code={created.public_code} onOpen={() => void openDetail(created.id)} />
+                </div>
+                <InfoBox label="Estado" value={STATUS_LABELS[created.status]} />
+              </div>
             </div>
             <p className="mt-4 text-xs font-bold">Los enlaces BK y RS no requieren activaciones independientes.</p>
           </section>
@@ -496,12 +573,12 @@ export default function SuperAdminArtifacts() {
                 <h2 className="mt-1 text-2xl font-black">{batchResults.length} códigos listos</h2>
                 <p className="mt-1 text-xs text-violet-900/70">Descarga el Excel con los tres enlaces permanentes de cada kit.</p>
               </div>
-              <button type="button" onClick={downloadBatchExcel} className="rounded-xl bg-violet-600 px-4 py-3 text-sm font-black text-white">Descargar Excel (.xlsx)</button>
+              <button type="button" disabled={exportingBatch} onClick={() => void downloadBatchExcel(batchResults[0].id)} className="rounded-xl bg-violet-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50">{exportingBatch ? 'Preparando Excel…' : 'Descargar Excel del lote completo'}</button>
             </div>
             <div className="mt-5 max-h-[360px] overflow-auto rounded-2xl bg-white">
               <table className="w-full table-fixed text-left text-xs">
                 <thead className="bg-slate-50 text-xs"><tr><th className="p-3">Código</th><th className="p-3">Principal / BK / RS</th></tr></thead>
-                <tbody>{batchResults.map(item=><tr key={item.id} className="border-t"><td className="p-3 font-bold">{item.public_code}</td><td className="p-3 break-all"><p>{item.kit_links.principal}</p><p>{item.kit_links.banks}</p><p>{item.kit_links.reviews}</p></td></tr>)}</tbody>
+                <tbody>{batchResults.map(item=><tr key={item.id} className="border-t"><td className="p-3"><ArtifactCode code={item.public_code} onOpen={() => void openDetail(item.id)} /></td><td className="p-3 break-all"><p>{item.kit_links.principal}</p><p>{item.kit_links.banks}</p><p>{item.kit_links.reviews}</p></td></tr>)}</tbody>
               </table>
             </div>
           </section>
@@ -518,13 +595,24 @@ export default function SuperAdminArtifacts() {
             </div>
           </div>
 
-          <div className="mt-6 overflow-x-auto">
+          <ul className="mt-6 space-y-2 lg:hidden">
+            {pagedArtifacts.map(item => (
+              <li key={item.id} className="min-w-0 rounded-xl border border-slate-200 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <ArtifactCode code={item.public_code} onOpen={() => void openDetail(item.id)} />
+                  <Badge>{STATUS_LABELS[item.status]}</Badge>
+                </div>
+                <p className="break-words text-xs text-slate-600">{productLabel(item.product_type)} · {item.profile_slug ? `/${item.profile_slug}` : 'Sin perfil'}</p>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-6 hidden overflow-x-auto lg:block">
             <table className="w-full min-w-[960px] text-left text-sm">
-              <thead className="text-[11px] uppercase tracking-wide text-slate-400"><tr><th className="border-b p-3">Código</th><th className="border-b p-3">Producto</th><th className="border-b p-3">Estado</th><th className="border-b p-3">Código activación</th><th className="border-b p-3">Propietario</th><th className="border-b p-3">Destino</th><th className="border-b p-3">Creado</th><th className="border-b p-3"></th></tr></thead>
+              <thead className="text-[11px] uppercase tracking-wide text-slate-400"><tr><th className="border-b p-3">Código</th><th className="border-b p-3">Producto</th><th className="border-b p-3">Estado</th><th className="border-b p-3">Código activación</th><th className="border-b p-3">Propietario</th><th className="border-b p-3">Destino</th><th className="border-b p-3">Creado</th></tr></thead>
               <tbody>
                 {pagedArtifacts.map(item => (
                   <tr key={item.id} className="border-b border-slate-100 align-top">
-                    <td className="p-3 font-mono font-black">{item.public_code}</td>
+                    <td className="p-3"><ArtifactCode code={item.public_code} onOpen={() => void openDetail(item.id)} /></td>
                     <td className="p-3">{productLabel(item.product_type)}</td>
                     <td className="p-3"><Badge>{STATUS_LABELS[item.status] || item.status}</Badge></td>
                     <td className="p-3"><Badge>{CODE_LABELS[item.activation_code_status || 'none']}</Badge>{item.activation_code_used_at && <div className="mt-1 text-[10px] text-slate-400">{formatDate(item.activation_code_used_at)}</div>}</td>
@@ -533,10 +621,10 @@ export default function SuperAdminArtifacts() {
                     <td className="p-3 text-xs text-slate-500">{formatDate(item.created_at)}</td>
                   </tr>
                 ))}
-                {!loadingInventory && filteredArtifacts.length === 0 && <tr><td colSpan={8} className="p-8 text-center text-slate-400">No hay productos con estos filtros.</td></tr>}
               </tbody>
             </table>
           </div>
+          {!loadingInventory && filteredArtifacts.length === 0 && <p className="mt-5 text-sm text-slate-500">No hay productos con estos filtros.</p>}
 
           {!loadingInventory && filteredArtifacts.length > 0 && (
             <div className="mt-5 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
@@ -553,9 +641,38 @@ export default function SuperAdminArtifacts() {
       </div>
 
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null) }}>
-          <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl md:p-8">
-            <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-black uppercase tracking-[0.2em] text-emerald-600">Gestionar producto</p><h2 className="mt-1 font-mono text-2xl font-black">{selected.public_code}</h2><p className="mt-1 text-sm text-slate-500">{productLabel(selected.product_type)}</p></div><button onClick={() => setSelected(null)} className="rounded-full bg-slate-100 px-3 py-2 text-sm font-black">✕</button></div>
+        <dialog ref={detailDialog} aria-labelledby="artifact-detail-title" onClose={() => { detailRequest.current++; setSelected(null) }} className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto rounded-3xl bg-white p-4 shadow-2xl backdrop:bg-slate-950/45 sm:p-6 md:p-8">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-black uppercase tracking-[0.2em] text-emerald-600">Gestionar producto</p>
+                <h2 id="artifact-detail-title" className="mt-1 break-all font-mono text-2xl font-black">{selected.public_code}</h2>
+                <p className="mt-1 text-sm text-slate-500">{productLabel(selected.product_type)}{selected.display_code && ` · ${selected.display_code}`}</p>
+              </div>
+              <button type="button" autoFocus onClick={() => detailDialog.current?.close()} className="rounded-full bg-slate-100 px-3 py-2 text-sm font-bold">Cerrar</button>
+            </div>
+            {error && <p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</p>}
+            {message && <p role="status" className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">{message}</p>}
+            <span role="status" className="sr-only">{copied ? 'Enlace copiado' : ''}</span>
+
+            <section className="mt-5 space-y-3" aria-labelledby="artifact-links-title">
+              <h3 id="artifact-links-title" className="text-lg font-black">{selected.kit_links ? 'Enlaces del kit' : 'Enlace permanente'}</h3>
+              {selectedLinks.map(({ label, code, url }) => url && (
+                <div key={code} className="min-w-0 rounded-2xl border border-slate-200 p-3">
+                  <p className="text-sm font-bold">{label} <code className="break-all text-slate-600">{code}</code></p>
+                  <code className="mt-1 block break-all text-xs text-slate-700">{url}</code>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-sm font-bold">
+                    <button type="button" onClick={() => void copyValue(code, url)} className="rounded-xl bg-slate-100 px-3 py-2">{copied === code ? 'Copiado' : 'Copiar enlace'}</button>
+                    <a href={url} target="_blank" rel="noopener noreferrer" className="rounded-xl px-3 py-2 text-emerald-800 underline">Abrir enlace</a>
+                    <button type="button" onClick={() => void downloadArtifactQr(code, url, 'png')} className="rounded-xl border border-slate-300 px-3 py-2">QR en PNG</button>
+                    <button type="button" onClick={() => void downloadArtifactQr(code, url, 'pdf')} className="rounded-xl bg-slate-900 px-3 py-2 text-white">QR en PDF vectorial</button>
+                  </div>
+                </div>
+              ))}
+              <div className="flex flex-wrap gap-2 text-sm font-bold">
+                <button type="button" onClick={() => downloadCodeExcel(selected)} className="rounded-xl border border-slate-300 px-3 py-2">Descargar Excel de este código</button>
+                {selected.kit_bound && <button type="button" disabled={exportingBatch} onClick={() => void downloadBatchExcel(selected.id)} className="rounded-xl bg-violet-700 px-3 py-2 text-white disabled:opacity-50">{exportingBatch ? 'Preparando Excel…' : 'Descargar Excel del lote completo'}</button>}
+              </div>
+            </section>
 
             <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <InfoBox label="Estado producto" value={STATUS_LABELS[selected.status]} />
@@ -564,12 +681,6 @@ export default function SuperAdminArtifacts() {
               <InfoBox label="Propietario" value={selected.owner_email || 'Sin propietario'} />
               <InfoBox label="Claim" value={formatDate(selected.claim_at)} />
               <InfoBox label="Destino actual" value={selected.profile_slug ? `/${selected.profile_slug} · ${destinationLabel(selected.destination)}` : 'Sin perfil'} />
-            </div>
-
-            <div className="mt-6 rounded-2xl border border-slate-200 p-4">
-              <p className="text-sm font-black">Enlace físico permanente</p>
-              <code className="mt-2 block break-all text-xs font-bold text-slate-600">{selected.public_url || '—'}</code>
-              {selected.public_url && <button onClick={() => void copyValue('selected-url', selected.public_url!)} className="mt-3 rounded-xl bg-slate-100 px-3 py-2 text-xs font-black">{copied === 'selected-url' ? 'Copiada' : 'Copiar URL'}</button>}
             </div>
 
             <div className="mt-6 rounded-2xl border border-violet-200 bg-violet-50/50 p-4">
@@ -603,11 +714,14 @@ export default function SuperAdminArtifacts() {
                 {selected.status !== 'revoked' && <button disabled={saving} onClick={() => { if (window.confirm('Revocar este producto deshabilitará permanentemente su resolución pública.')) void changeStatus('revoked') }} className="rounded-xl bg-red-50 px-4 py-2.5 text-xs font-black text-red-600">Revocar producto</button>}
               </div>
             </div>
-          </div>
-        </div>
+        </dialog>
       )}
     </SuperAdminLayout>
   )
+}
+
+function ArtifactCode({ code, onOpen }: { code: string; onOpen: () => void }) {
+  return <button type="button" aria-label={`Gestionar ${code}`} aria-haspopup="dialog" onClick={onOpen} className="min-h-9 max-w-full break-all text-left font-mono font-black text-emerald-800 underline underline-offset-4">{code}</button>
 }
 
 function Stat({ label, value }: { label: string; value: number }) {

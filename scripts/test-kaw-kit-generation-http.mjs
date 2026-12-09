@@ -32,6 +32,7 @@ CREATE TABLE profiles(
  id TEXT PRIMARY KEY,
  user_id TEXT,
  slug TEXT,
+ name TEXT,
  is_active INTEGER,
  is_published INTEGER
 );
@@ -62,7 +63,13 @@ CREATE TABLE artifact_activation_codes(
  activation_code_hash TEXT,
  status TEXT,
  expires_at TEXT,
+ used_at TEXT,
  created_at TEXT
+);
+
+CREATE TABLE artifact_activation_claims(
+ artifact_id TEXT PRIMARY KEY REFERENCES intap_artifacts(id),
+ claim_at TEXT
 );
 
 INSERT INTO users VALUES
@@ -73,7 +80,7 @@ INSERT INTO admin_users VALUES
  ('admin','super_admin','Synthetic test');
 
 INSERT INTO profiles VALUES
- ('profile-1','owner','negocio-prueba',1,1);
+ ('profile-1','owner','negocio-prueba','Negocio Prueba',1,1);
 `)
 
 for(const migration of [
@@ -155,8 +162,11 @@ const ctx={
 }
 
 async function post(path,body,user='admin'){
- const headers={'Content-Type':'application/json'}
+ return request(path,{method:'POST',body:JSON.stringify(body)},user)
+}
 
+async function request(path,options={},user='admin'){
+ const headers={'Content-Type':'application/json'}
  if(user){
   headers.Cookie=
    'intap_preview_session_id='+user+'-session'
@@ -165,11 +175,7 @@ async function post(path,body,user='admin'){
  const response=await worker.fetch(
   new Request(
    'https://app.preview.intaprd.com/api/v1'+path,
-   {
-    method:'POST',
-    headers,
-    body:JSON.stringify(body)
-   }
+   {...options,headers}
   ),
   env,
   ctx
@@ -330,6 +336,50 @@ check(
  400,
  'Ampliacion vacia rechazada'
 )
+
+const inventory = '/superadmin/artifacts'
+const list = await request(`${inventory}?q=bk-${product.public_code}`)
+check(list,200,'Busqueda de inventario por codigo BK')
+assert.deepEqual(list.body.data.items.map(item => item.id),[product.id])
+assert.deepEqual(list.body.data.items[0].kit_links,product.kit_links)
+
+const detail = await request(`${inventory}/${product.id}`)
+check(detail,200,'Detalle persistido de un kit')
+assert.deepEqual(detail.body.data.kit_links,product.kit_links)
+assert.equal(detail.body.data.display_code,product.display_code)
+
+const batchProducts = batch.body.data
+const lastProduct = batchProducts.at(-1)
+const batchPath = `${inventory}/${lastProduct.id}/batch`
+check(await request(batchPath,{},null),401,'Excel del lote requiere sesion')
+check(await request(batchPath,{},'owner'),403,'Excel del lote exige rol Super Admin')
+
+db.prepare("UPDATE intap_artifacts SET status = 'revoked' WHERE id = ?").run(lastProduct.id)
+const recovered = await request(batchPath)
+check(recovered,200,'Recuperacion del lote desde un codigo de otra pagina')
+assert.deepEqual(recovered.body.data.items.map(item => item.id),batchProducts.map(item => item.id))
+assert.deepEqual(recovered.body.data.items.map(item => item.kit_links),batchProducts.map(item => item.kit_links))
+assert.equal(recovered.body.data.items.at(-1).status,'revoked')
+
+const expansionItems = expanded.body.data
+const expandedBatch = await request(`${inventory}/${expansionItems[0].id}/batch`)
+check(expandedBatch,200,'Recuperacion de ampliacion BK y RS sin mezclar lotes')
+assert.deepEqual(expandedBatch.body.data.items.map(item => item.destination),['banks','banks','reviews','reviews','reviews'])
+assert.deepEqual(expandedBatch.body.data.items.map(item => item.id),expansionItems.map(item => item.id))
+assert(expandedBatch.body.data.items.every(item => item.kit_links === null))
+for (const item of [...recovered.body.data.items,...expandedBatch.body.data.items]) {
+ assert(!('activation_code' in item))
+ assert(!('activation_code_hash' in item))
+}
+
+db.exec("INSERT INTO intap_artifacts (id,public_code,product_type,status) VALUES ('legacy','LEGACY2345','card','available')")
+const legacy = await request(`${inventory}/legacy`)
+check(legacy,200,'Detalle de producto anterior a KIT')
+assert.equal(legacy.body.data.kit_links,null)
+check(await request(`${inventory}/legacy/batch`),404,'Un producto historico sin recibo no pertenece a un lote')
+const missing = await request(`${inventory}?q=rs-${expansionItems[0].public_code}`)
+check(missing,200,'Busqueda RS no inventa enlaces en una ampliacion')
+assert.deepEqual(missing.body.data.items,[])
 
 console.log('PASS: GENERACION HTTP KIT COMPLETA')
 db.close()

@@ -43,6 +43,7 @@ type SuperAdminLayoutProps = {
   currentSection?: SuperAdminNavSection
   onNavigate?: (section: any) => void
   onLogout?: () => void
+  responsive?: boolean
   children: ReactNode
 }
 
@@ -50,9 +51,11 @@ export default function SuperAdminLayout({
   currentSection = 'dashboard',
   onNavigate,
   onLogout,
+  responsive = false,
   children,
 }: SuperAdminLayoutProps) {
   const [supportCount, setSupportCount] = useState(0)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -87,7 +90,7 @@ export default function SuperAdminLayout({
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: '#f5f7fb', color: '#102033', display: 'grid', gridTemplateColumns: '270px 1fr' }}>
+    <div className={responsive ? 'grid-cols-1 md:grid-cols-[270px_minmax(0,1fr)]' : undefined} style={{ minHeight: '100vh', background: '#f5f7fb', color: '#102033', display: 'grid', gridTemplateColumns: responsive ? undefined : '270px 1fr' }}>
       <aside style={{ background: '#ffffff', borderRight: '1px solid #e5e7eb', padding: '24px 18px', display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div>
           <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: 1, color: '#6b7280', textTransform: 'uppercase' }}>KAWVO LINK</div>
@@ -95,7 +98,8 @@ export default function SuperAdminLayout({
           <div style={{ fontSize: 13, color: '#6b7280', marginTop: 6, lineHeight: 1.45 }}>Consola SaaS para perfiles, soporte, planes, pagos y operación.</div>
         </div>
 
-        <nav style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {responsive && <button type="button" aria-controls="superadmin-navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(open => !open)} className="rounded-xl border border-slate-200 px-3 py-2 text-left text-sm font-bold md:hidden">Menú de Super Admin</button>}
+        <nav id={responsive ? 'superadmin-navigation' : undefined} className={responsive && !mobileNavOpen ? 'hidden md:flex' : 'flex'} style={{ flexDirection: 'column', gap: 8 }}>
           {sidebarItems.map((item) => {
             const isActive = currentSection === item.key
             return (
@@ -111,20 +115,20 @@ export default function SuperAdminLayout({
           })}
         </nav>
 
-        <div style={{ marginTop: 'auto' }}>
+        <div className={responsive && !mobileNavOpen ? 'hidden md:block' : undefined} style={{ marginTop: 'auto' }}>
           <button type="button" onClick={onLogout} style={{ width: '100%', border: 'none', borderRadius: 12, padding: '12px 14px', background: '#ef4444', color: '#ffffff', fontWeight: 800, cursor: 'pointer' }}>Cerrar sesión</button>
         </div>
       </aside>
 
       <main style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        <header style={{ background: '#ffffff', borderBottom: '1px solid #e5e7eb', padding: '18px 28px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+        <header className={responsive ? 'flex-wrap px-4 py-4 sm:px-7' : undefined} style={{ background: '#ffffff', borderBottom: '1px solid #e5e7eb', padding: responsive ? undefined : '18px 28px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
           <div>
             <div style={{ fontSize: 24, fontWeight: 900 }}>Panel de control</div>
             <div style={{ fontSize: 13, color: '#6b7280', marginTop: 4 }}>Gestión administrativa, soporte, monetización, usuarios y operación SaaS.</div>
           </div>
           <div style={{ background: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0', padding: '8px 12px', borderRadius: 999, fontSize: 13, fontWeight: 800, whiteSpace: 'nowrap' }}>Super Admin activo</div>
         </header>
-        <section style={{ padding: '24px 28px' }}>{children}</section>
+        <section className={responsive ? 'p-3 sm:px-7 sm:py-6' : undefined} style={{ padding: responsive ? undefined : '24px 28px' }}>{children}</section>
       </main>
     </div>
   )

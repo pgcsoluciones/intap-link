@@ -991,6 +991,7 @@ app.get('/api/v1/public/artifacts/:publicCode/resolve', async (c) => {
 
 function normalizeSuperAdminArtifact(c: any, row: any) {
   const codeStatus = row.activation_code_status || 'none'
+  const publicUrl = publicArtifactUrl(artifactWebOrigin(c), row.public_code)
   return {
     id: row.id,
     public_code: row.public_code,
@@ -1014,17 +1015,17 @@ function normalizeSuperAdminArtifact(c: any, row: any) {
     activated_at: row.activated_at ?? null,
     created_at: row.created_at ?? null,
     updated_at: row.updated_at ?? null,
-    public_url: publicArtifactUrl(artifactWebOrigin(c), row.public_code),
+    public_url: publicUrl,
+    kit_links: row.base_kit_id ? kitBaseLinks(publicUrl) : null,
   }
 }
 
 const SUPERADMIN_ARTIFACT_SELECT = `
   SELECT
     a.id, a.public_code, di.display_code, a.product_type, a.status,
-    COALESCE(km.destination,'profile') AS destination, CASE WHEN km.artifact_id IS NOT NULL OR EXISTS (
-              SELECT 1 FROM artifact_base_kits bk
-              WHERE bk.artifact_id=a.id
-            ) THEN 1 ELSE 0 END AS kit_bound,
+    COALESCE(km.destination,'profile') AS destination,
+    bk.artifact_id AS base_kit_id,
+    CASE WHEN km.artifact_id IS NOT NULL OR bk.artifact_id IS NOT NULL THEN 1 ELSE 0 END AS kit_bound,
     a.owner_user_id, a.profile_id, a.activated_at, a.created_at, a.updated_at,
     u.email AS owner_email,
     p.slug AS profile_slug, p.name AS profile_name,
@@ -1041,6 +1042,7 @@ const SUPERADMIN_ARTIFACT_SELECT = `
   FROM intap_artifacts a
   LEFT JOIN artifact_display_identifiers di ON di.artifact_id = a.id
   LEFT JOIN artifact_kit_metadata km ON km.artifact_id=a.id
+  LEFT JOIN artifact_base_kits bk ON bk.artifact_id=a.id
   LEFT JOIN users u ON u.id = a.owner_user_id
   LEFT JOIN profiles p ON p.id = a.profile_id
   LEFT JOIN artifact_activation_codes ac
@@ -1066,7 +1068,11 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
   const conditions: string[] = []
   const bindings: unknown[] = []
   if (status) { conditions.push('a.status = ?'); bindings.push(status) }
-  if (q) {
+  const parsed = parseKitPublicCode(q)
+  if (parsed?.destination) {
+    conditions.push('a.public_code = ? AND bk.artifact_id IS NOT NULL')
+    bindings.push(parsed.publicCode)
+  } else if (q) {
     const like = `%${q}%`
     conditions.push('(a.public_code LIKE ? OR di.display_code LIKE ? OR u.email LIKE ? OR p.slug LIKE ? OR p.name LIKE ?)')
     bindings.push(like, like, like, like, like)
@@ -1074,7 +1080,7 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
   const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : ''
 
   const rows = await c.env.DB.prepare(
-    SUPERADMIN_ARTIFACT_SELECT + where + ' ORDER BY a.created_at DESC LIMIT ?'
+    SUPERADMIN_ARTIFACT_SELECT + where + ' ORDER BY a.created_at DESC, a.id DESC LIMIT ?'
   ).bind(...bindings, limit).all()
 
   return c.json({
@@ -1090,6 +1096,34 @@ app.get('/api/v1/superadmin/artifacts/:id', requireSuperAdmin('viewer'), async (
   ).bind(id).first()
   if (!row) return c.json({ ok: false, error: 'Producto no encontrado.' }, 404)
   return c.json({ ok: true, data: normalizeSuperAdminArtifact(c, row) })
+})
+
+app.get('/api/v1/superadmin/artifacts/:id/batch', requireSuperAdmin('viewer'), async (c) => {
+  const id = c.req.param('id')
+  // Recover membership from the same receipt committed atomically with the artifacts.
+  const receipt = await c.env.DB.prepare(`
+    SELECT r.response_json
+    FROM artifact_kit_requests r
+    WHERE instr(r.response_json, json_quote(?)) > 0
+      AND EXISTS (
+        SELECT 1 FROM json_each(r.response_json) member
+        WHERE json_extract(member.value, '$.id') = ?
+      )
+    LIMIT 1
+  `).bind(id, id).first<{ response_json: string }>()
+  if (!receipt) return c.json({ ok: false, error: 'Este producto no tiene un lote registrado.' }, 404)
+
+  const rows = await c.env.DB.prepare(SUPERADMIN_ARTIFACT_SELECT + `
+    JOIN json_each(?) member ON a.id = json_extract(member.value, '$.id')
+    ORDER BY member.key
+  `).bind(receipt.response_json).all()
+  if (rows.results.length !== JSON.parse(receipt.response_json).length) {
+    return c.json({ ok: false, error: 'El inventario de este lote está incompleto.' }, 409)
+  }
+  return c.json({
+    ok: true,
+    data: { items: rows.results.map(row => normalizeSuperAdminArtifact(c, row)) },
+  }, 200, { 'Cache-Control': 'no-store' })
 })
 
 // Additional products use the existing inventory and never create a new account.

@@ -8,7 +8,12 @@ export function qrPngBlob(png:string):Blob {
   return new Blob([bytes],{type:'image/png'})
 }
 export function downloadQrPng(png:string,filename:string):void {
-  const url=URL.createObjectURL(qrPngBlob(png))
+  downloadObjectUrl(URL.createObjectURL(qrPngBlob(png)),filename)
+}
+export function downloadQrFile(file:Blob,filename:string):void {
+  downloadObjectUrl(URL.createObjectURL(file),filename)
+}
+function downloadObjectUrl(url:string,filename:string):void {
   const link=document.createElement('a')
   try {
     link.href=url
