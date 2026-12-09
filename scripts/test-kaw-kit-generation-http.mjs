@@ -294,6 +294,13 @@ const expansion={
  request_id:'mixed-test-request-0001'
 }
 
+for (const user of [null,'owner']) {
+ const before=count('intap_artifacts')
+ check(await post('/superadmin/artifacts/kit-expand',expansion,user),
+  user===null?401:403,'Ampliacion sin autoridad: '+user)
+ assert.equal(count('intap_artifacts'),before)
+}
+
 const expanded=await post(
  '/superadmin/artifacts/kit-expand',
  expansion
