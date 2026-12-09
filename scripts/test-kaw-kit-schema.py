@@ -97,6 +97,9 @@ CREATE TABLE artifact_display_identifiers(artifact_id TEXT PRIMARY KEY REFERENCE
 INSERT INTO profiles VALUES ('p1','u1',1),('p2','u2',0);
 """)
 inventory.executescript(sql)
+base_kit_sql=Path('docs/releases/kawvo-kit-proposed-migrations/0156_artifact_base_kits.sql').read_text()
+inventory.executescript(base_kit_sql)
+
 def expand(request, rows, profile='p1', owner='u1'):
     with inventory:
         inventory.execute(receipt,(request,'fingerprint','[]'))
@@ -159,3 +162,39 @@ panel = Path('app/src/components/admin/ArtifactActivation.tsx').read_text()
 assert 'item.can_unlink === true && linked && !revoked' in panel
 assert '{!item.kit_bound && linked && !revoked && (' not in panel
 print('KIT API/UI authority contract PASS')
+
+
+# Exercise the actual Worker guards for the new base kit.
+inventory.execute(
+    "INSERT INTO intap_artifacts(id,public_code,owner_user_id,profile_id,status) VALUES ('base-kit','base-code','u1','p1','activated')"
+)
+inventory.execute(
+    "INSERT INTO artifact_base_kits(artifact_id) VALUES ('base-kit')"
+)
+
+assert inventory.execute(
+    update,('p3','base-kit','u1',None,None,'p3','u1')
+).rowcount==0
+
+unlink_statement=re.search(
+    r'`(UPDATE intap_artifacts SET profile_id=NULL[^`]+)`',
+    unlink_route
+).group(1)
+
+assert inventory.execute(
+    unlink_statement,('base-kit','u1')
+).rowcount==0
+
+assert inventory.execute(
+    unlink_statement,('one','u1')
+).rowcount==0
+
+assert inventory.execute(
+    unlink_statement,('legacy-link','u1')
+).rowcount==1
+
+assert inventory.execute(
+    "SELECT profile_id,status FROM intap_artifacts WHERE id='base-kit'"
+).fetchone()==('p1','activated')
+
+print('KIT actual base-kit authority SQL PASS')

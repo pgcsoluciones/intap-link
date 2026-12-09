@@ -10,7 +10,7 @@ type CodeStatus = 'active' | 'used' | 'revoked' | 'expired' | 'none'
 type CreatedArtifact = {
   id: string
   public_code: string
-  activation_code: string
+  kit_links: {principal:string;banks:string;reviews:string}
   product_type: ProductType
   status: ArtifactStatus
   public_url: string
@@ -109,26 +109,25 @@ export default function SuperAdminArtifacts() {
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<ArtifactItem | null>(null)
   const [selectedProfileId, setSelectedProfileId] = useState('')
-  const [rotatedCode, setRotatedCode] = useState('')
   const [rotateExpiresAt, setRotateExpiresAt] = useState('')
   const [batchCount, setBatchCount] = useState(10)
   const [batchRunning, setBatchRunning] = useState(false)
   const [batchResults, setBatchResults] = useState<CreatedArtifact[]>([])
 
   const [kitProfile, setKitProfile] = useState('')
-  const [kitDestination, setKitDestination] = useState('profile')
-  const [kitQuantity, setKitQuantity] = useState(1)
+  const [kitBanks, setKitBanks] = useState(0)
+  const [kitReviews, setKitReviews] = useState(0)
   const [kitType, setKitType] = useState<ProductType>('keychain')
   const [kitBusy, setKitBusy] = useState(false)
-  const [kitPending, setKitPending] = useState<{request_id:string;profile_id:string;quantity:number;destination:string;product_type:ProductType}|null>(() => {
+  const [kitPending, setKitPending] = useState<{request_id:string;profile_id:string;quantity?:number;destination?:string;banks_quantity?:number;reviews_quantity?:number;product_type:ProductType}|null>(() => {
     try { return JSON.parse(sessionStorage.getItem('kawlink-kit-pending-v1') || 'null') } catch { return null }
   })
   const [kitResults, setKitResults] = useState<Array<{id:string;public_code:string;display_code:string;public_url:string;destination:string}>>([])
   async function expandKit() {
     if (kitBusy) return
-    if (!kitPending && (!kitProfile || !Number.isInteger(kitQuantity) || kitQuantity<1 || kitQuantity>25)) return
+    if (!kitPending && (!kitProfile || !Number.isInteger(kitBanks) || !Number.isInteger(kitReviews) || kitBanks<0 || kitReviews<0 || kitBanks+kitReviews<1 || kitBanks+kitReviews>25)) return
     if (!kitPending && !window.confirm('¿Asignar estos productos a la presentación seleccionada?')) return
-    const payload = kitPending || {request_id:crypto.randomUUID(),profile_id:kitProfile,quantity:kitQuantity,destination:kitDestination,product_type:kitType}
+    const payload = kitPending || {request_id:crypto.randomUUID(),profile_id:kitProfile,banks_quantity:kitBanks,reviews_quantity:kitReviews,product_type:kitType}
     try { sessionStorage.setItem('kawlink-kit-pending-v1',JSON.stringify(payload)) } catch { setError('No se pudo guardar la solicitud de forma segura. No se enviaron productos.'); return }
     setKitPending(payload)
     setKitBusy(true); setError(''); setMessage('')
@@ -199,67 +198,77 @@ export default function SuperAdminArtifacts() {
   const shownFrom = filteredArtifacts.length ? pageStart + 1 : 0
   const shownTo = Math.min(pageStart + PAGE_SIZE, filteredArtifacts.length)
 
-  async function createArtifact() {
-    if (saving) return
-    setSaving(true)
-    setError('')
-    setMessage('')
-    setCreated(null)
-
-    try {
-      const json: any = await apiPost('/admin/artifacts', {
-        product_type: productType,
-        expires_at: expiresAt || null,
-      })
-
-      if (!json?.ok || !json?.data) throw new Error(json?.error || 'No se pudo crear el producto.')
-      setCreated(json.data as CreatedArtifact)
-      setMessage('Producto creado. Guarda el código secreto antes de salir de esta pantalla.')
-      await loadInventory()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo crear el producto.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function createBatch() {
-    if (batchRunning || saving) return
-    const quantity = Math.max(2, Math.min(100, Math.floor(Number(batchCount) || 0)))
-    if (quantity < 2 || quantity > 100) {
-      setError('El lote debe tener entre 2 y 100 productos.')
+  async function generateKits(quantity:number) {
+    if(saving || batchRunning) return
+    if(!Number.isInteger(quantity) || quantity<1 || quantity>100) {
+      setError('Cantidad inválida.')
       return
     }
-    if (!window.confirm(`Se generarán ${quantity} productos ${productLabel(productType)} con códigos secretos únicos. Los secretos solo podrán verse en este resultado. ¿Continuar?`)) return
 
-    setBatchRunning(true)
+    const storageKey='kawlink-base-kit-pending-v1'
+    let payload:any
+
+    try {
+      const previous=sessionStorage.getItem(storageKey)
+      if(previous){
+        payload=JSON.parse(previous)
+        if(!window.confirm('Existe una generación pendiente. ¿Recuperar la misma solicitud sin duplicar productos?')) return
+      }else{
+        if(!window.confirm('¿Generar '+quantity+' kit(s) con enlaces principal, BK y RS?')) return
+        payload={
+          request_id:crypto.randomUUID(),
+          quantity,
+          product_type:productType,
+          expires_at:expiresAt || null
+        }
+        sessionStorage.setItem(storageKey,JSON.stringify(payload))
+      }
+    }catch{
+      setError('No se pudo preparar una solicitud segura.')
+      return
+    }
+
+    setSaving(true)
+    setBatchRunning(payload.quantity>1)
     setError('')
     setMessage('')
     setCreated(null)
     setBatchResults([])
 
-    const generated: CreatedArtifact[] = []
-    try {
-      for (let index = 0; index < quantity; index += 1) {
-        const json: any = await apiPost('/admin/artifacts', {
-          product_type: productType,
-          expires_at: expiresAt || null,
-        })
-        if (!json?.ok || !json?.data) {
-          throw new Error(json?.error || `No se pudo generar el producto ${index + 1} de ${quantity}.`)
-        }
-        generated.push(json.data as CreatedArtifact)
-        setBatchResults([...generated])
-      }
-      setMessage(`Lote completado: ${generated.length} productos generados. Descarga el archivo Excel antes de salir de la pantalla.`)
+    try{
+      const json:any=await apiPost('/admin/artifacts',payload)
+      if(!json?.ok || !json?.data)
+        throw new Error(json?.error || 'No se pudo confirmar la generación.')
+
+      const products:CreatedArtifact[]=Array.isArray(json.data)
+        ? json.data : [json.data]
+
+      if(products.length!==payload.quantity ||
+         products.some(item=>!item.kit_links?.principal ||
+           !item.kit_links?.banks || !item.kit_links?.reviews))
+        throw new Error('Respuesta de kit incompleta.')
+
+      if(products.length===1) setCreated(products[0])
+      else setBatchResults(products)
+
+      sessionStorage.removeItem(storageKey)
+      setMessage(products.length+' kit(s) generados correctamente.')
       await loadInventory()
-    } catch (err) {
-      setBatchResults([...generated])
-      setError(`${err instanceof Error ? err.message : 'No se pudo completar el lote.'}${generated.length ? ` Se conservaron ${generated.length} productos ya generados; descarga sus códigos en Excel ahora.` : ''}`)
-      await loadInventory()
-    } finally {
+    }catch(err){
+      setError((err instanceof Error ? err.message : 'Generación no confirmada.')+
+        ' Conserva esta sesión y reintenta la misma solicitud.')
+    }finally{
+      setSaving(false)
       setBatchRunning(false)
     }
+  }
+
+  async function createArtifact(){
+    await generateKits(1)
+  }
+
+  async function createBatch(){
+    await generateKits(Number(batchCount))
   }
 
   function downloadBatchExcel() {
@@ -267,7 +276,8 @@ export default function SuperAdminArtifacts() {
     const rows = batchResults.map(item => ({
       'Tipo de producto': productLabel(item.product_type),
       'Código público': item.public_code,
-      'Código secreto': item.activation_code,
+      'Enlace BK': item.kit_links.banks,
+      'Enlace RS': item.kit_links.reviews,
       'URL física permanente': item.public_url,
       'Estado': STATUS_LABELS[item.status],
       'Vencimiento': expiresAt || '',
@@ -349,14 +359,12 @@ export default function SuperAdminArtifacts() {
     setSaving(true)
     setError('')
     setMessage('')
-    setRotatedCode('')
     try {
       const json: any = await apiPost(`/superadmin/artifacts/${selected.id}/activation-code/rotate`, {
         expires_at: rotateExpiresAt || null,
       })
-      if (!json?.ok || !json?.data?.activation_code) throw new Error(json?.error || 'No se pudo generar un nuevo código.')
-      setRotatedCode(json.data.activation_code)
-      setMessage('Nuevo código generado. Se mostrará solamente en esta sesión.')
+      if (!json?.ok) throw new Error(json?.error || 'No se pudo generar un nuevo código.')
+      setMessage('Credencial interna renovada. El enlace público permanece igual.')
       await loadInventory()
       await openDetail(selected)
     } catch (err) {
@@ -401,19 +409,19 @@ export default function SuperAdminArtifacts() {
           <p className="text-sm text-slate-600">Agrega productos a una presentación existente, sin crear otra cuenta.</p>
           <fieldset disabled={kitBusy || !!kitPending} className="grid gap-3 md:grid-cols-2">
             <label className="min-w-0 text-sm">Presentación<select className="block w-full rounded-xl border p-3" value={kitProfile} onChange={e=>setKitProfile(e.target.value)}><option value="">Seleccionar</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name || p.slug} · {p.slug}</option>)}</select></label>
-            <label className="text-sm">Destino<select className="block w-full rounded-xl border p-3" value={kitDestination} onChange={e=>setKitDestination(e.target.value)}><option value="profile">Presentación</option><option value="banks">Cuentas bancarias</option><option value="reviews">Reseñas</option></select></label>
+            <label className="flex items-center justify-between gap-3 text-sm">Cuentas bancarias (BK)<input className="w-24 rounded-xl border p-3" type="number" min={0} max={25} step={1} value={kitBanks} onChange={e=>setKitBanks(Number(e.target.value))}/></label>
             <label className="text-sm">Producto<select className="block w-full rounded-xl border p-3" value={kitType} onChange={e=>setKitType(e.target.value as ProductType)}>{PRODUCT_TYPES.map(p=><option key={p.value} value={p.value}>{p.label}</option>)}</select></label>
-            <label className="text-sm">Cantidad (1–25)<input className="block w-full rounded-xl border p-3" type="number" min={1} max={25} value={kitQuantity} onChange={e=>setKitQuantity(Number(e.target.value))}/></label>
+            <label className="flex items-center justify-between gap-3 text-sm">Reseñas (RS)<input className="w-24 rounded-xl border p-3" type="number" min={0} max={25} step={1} value={kitReviews} onChange={e=>setKitReviews(Number(e.target.value))}/></label>
           </fieldset>
-          {kitPending && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm">Solicitud pendiente: {kitPending.quantity} producto(s), destino {kitPending.destination}, presentación {profiles.find(p=>p.id===kitPending.profile_id)?.slug || kitPending.profile_id}. Reintenta sin generar una solicitud nueva.</p>}
-          <button type="button" disabled={kitBusy || (!kitPending && !kitProfile)} onClick={()=>void expandKit()} className="w-full rounded-xl bg-emerald-700 p-3 font-bold text-white disabled:opacity-50">{kitBusy?'Procesando…':kitPending?'Reintentar misma solicitud':'Confirmar ampliación'}</button>
+          {kitPending && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm">Solicitud pendiente: {kitPending.quantity ?? ((kitPending.banks_quantity || 0)+(kitPending.reviews_quantity || 0))} producto(s). Reintenta la misma solicitud para evitar duplicados.</p>}
+          <button type="button" disabled={kitBusy || (!kitPending && (!kitProfile || !Number.isInteger(kitBanks) || !Number.isInteger(kitReviews) || kitBanks<0 || kitReviews<0 || kitBanks+kitReviews<1 || kitBanks+kitReviews>25))} onClick={()=>void expandKit()} className="w-full rounded-xl bg-emerald-700 p-3 font-bold text-white disabled:opacity-50">{kitBusy?'Procesando…':kitPending?'Reintentar misma solicitud':'Confirmar ampliación'}</button>
           {kitResults.map(item=><div key={item.id} className="rounded-xl border p-3 break-all"><strong>{item.display_code}</strong> · {item.destination}<p className="text-sm">{item.public_url}</p><button type="button" onClick={()=>void copyValue(item.id,item.public_url)} className="text-sm font-bold text-emerald-700">{copied===item.id?'Copiado':'Copiar enlace'}</button></div>)}
         </section>
 
         <section className="grid gap-6 lg:grid-cols-[1fr_.9fr]">
           <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="text-xl font-black">Crear producto</h2>
-            <p className="mt-1 text-sm text-slate-500">Genera el identificador público y un código secreto de un solo uso.</p>
+            <h2 className="text-xl font-black">Generar kit Kawlink</h2>
+            <p className="mt-1 text-sm text-slate-500">Cada producto incluye presentación principal, cuentas bancarias (BK) y reseñas (RS).</p>
 
             <label className="mt-5 block text-xs font-black text-slate-600">Tipo de producto</label>
             <select value={productType} onChange={(event) => setProductType(event.target.value as ProductType)} className="mt-2 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold outline-none focus:border-emerald-400">
@@ -425,7 +433,7 @@ export default function SuperAdminArtifacts() {
             <p className="mt-2 text-xs leading-5 text-slate-400">Déjalo vacío si el código no debe vencer antes de ser utilizado.</p>
 
             <button type="button" disabled={saving} onClick={() => void createArtifact()} className="mt-5 w-full rounded-2xl bg-slate-950 px-4 py-3.5 text-sm font-black text-white disabled:opacity-50">
-              {saving ? 'Procesando…' : 'Generar producto y código'}
+              {saving ? 'Procesando…' : 'Generar kit completo'}
             </button>
 
             <div className="mt-5 border-t border-slate-100 pt-5">
@@ -450,7 +458,7 @@ export default function SuperAdminArtifacts() {
                   {batchRunning ? `Generando ${batchResults.length}/${batchCount}…` : 'Generar lote'}
                 </button>
               </div>
-              <p className="mt-2 text-xs leading-5 text-slate-400">Máximo 100 por lote. Cada producto recibe su propio código público, URL permanente y código secreto de activación.</p>
+              <p className="mt-2 text-xs leading-5 text-slate-400">Máximo 100 por lote. Cada kit incluye tres enlaces permanentes.</p>
             </div>
           </div>
 
@@ -459,7 +467,7 @@ export default function SuperAdminArtifacts() {
             <p className="mt-2 text-sm leading-6 text-emerald-900/75">El NFC o QR usa siempre la URL pública del producto. El destino puede cambiar desde aquí sin reprogramar el dispositivo.</p>
             <div className="mt-5 rounded-2xl border border-emerald-200 bg-white p-4 text-sm text-slate-700">
               <p className="font-black">Separación correcta</p>
-              <p className="mt-2 leading-6">Código secreto = reclamar una vez · Código público = identificar · URL pública = grabar físicamente · Perfil destino = administrar dinámicamente.</p>
+              <p className="mt-2 leading-6">La activación comienza al escanear el producto principal. BK y RS abren sus secciones cuando el perfil está publicado.</p>
             </div>
           </div>
         </section>
@@ -467,15 +475,16 @@ export default function SuperAdminArtifacts() {
         {created && (
           <section className="rounded-3xl border-2 border-violet-200 bg-violet-50 p-5 shadow-sm">
             <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-              <div><p className="text-xs font-black uppercase tracking-[0.18em] text-violet-600">Producto generado</p><h2 className="mt-1 text-2xl font-black">Guarda el código ahora</h2></div>
+              <div><p className="text-xs font-black uppercase tracking-[0.18em] text-violet-600">Producto generado</p><h2 className="mt-1 text-2xl font-black">Kit completo generado</h2></div>
               <span className="w-fit rounded-full bg-white px-3 py-1.5 text-xs font-black text-violet-700">{productLabel(created.product_type)}</span>
             </div>
             <div className="mt-5 grid gap-3">
-              <ValueRow label="Código de activación · secreto" value={created.activation_code} actionLabel={copied === 'activation' ? 'Copiado' : 'Copiar código'} onAction={() => void copyValue('activation', created.activation_code)} strong />
+              <ValueRow label="Cuentas bancarias · BK" value={created.kit_links.banks} actionLabel={copied==='bk'?'Copiado':'Copiar BK'} onAction={()=>void copyValue('bk',created.kit_links.banks)} />
+              <ValueRow label="Reseñas · RS" value={created.kit_links.reviews} actionLabel={copied==='rs'?'Copiado':'Copiar RS'} onAction={()=>void copyValue('rs',created.kit_links.reviews)} />
               <ValueRow label="URL pública permanente" value={created.public_url} actionLabel={copied === 'url' ? 'Copiada' : 'Copiar URL'} onAction={() => void copyValue('url', created.public_url)} />
               <div className="grid gap-3 sm:grid-cols-2"><InfoBox label="Código público" value={created.public_code} /><InfoBox label="Estado" value={STATUS_LABELS[created.status]} /></div>
             </div>
-            <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-xs font-bold leading-5 text-amber-800">{created.warning || 'El código secreto no puede recuperarse después. Si se pierde antes de utilizarse, Super Admin puede revocarlo y emitir uno nuevo.'}</p>
+            <p className="mt-4 text-xs font-bold">Los enlaces BK y RS no requieren activaciones independientes.</p>
           </section>
         )}
 
@@ -485,14 +494,14 @@ export default function SuperAdminArtifacts() {
               <div>
                 <p className="text-xs font-black uppercase tracking-[0.18em] text-violet-600">Lote generado</p>
                 <h2 className="mt-1 text-2xl font-black">{batchResults.length} códigos listos</h2>
-                <p className="mt-1 text-xs text-violet-900/70">Los códigos secretos de este lote no podrán recuperarse después. Descarga el archivo ahora.</p>
+                <p className="mt-1 text-xs text-violet-900/70">Descarga el Excel con los tres enlaces permanentes de cada kit.</p>
               </div>
               <button type="button" onClick={downloadBatchExcel} className="rounded-xl bg-violet-600 px-4 py-3 text-sm font-black text-white">Descargar Excel (.xlsx)</button>
             </div>
             <div className="mt-5 max-h-[360px] overflow-auto rounded-2xl bg-white">
-              <table className="w-full min-w-[760px] text-left text-xs">
-                <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-slate-400"><tr><th className="p-3">#</th><th className="p-3">Código público</th><th className="p-3">Código activación · secreto</th><th className="p-3">URL permanente</th></tr></thead>
-                <tbody>{batchResults.map((item, index) => <tr key={item.id} className="border-t border-slate-100"><td className="p-3 font-bold">{index + 1}</td><td className="p-3 font-mono font-black">{item.public_code}</td><td className="p-3 font-mono font-black text-violet-700">{item.activation_code}</td><td className="p-3 font-mono text-[11px]">{item.public_url}</td></tr>)}</tbody>
+              <table className="w-full table-fixed text-left text-xs">
+                <thead className="bg-slate-50 text-xs"><tr><th className="p-3">Código</th><th className="p-3">Principal / BK / RS</th></tr></thead>
+                <tbody>{batchResults.map(item=><tr key={item.id} className="border-t"><td className="p-3 font-bold">{item.public_code}</td><td className="p-3 break-all"><p>{item.kit_links.principal}</p><p>{item.kit_links.banks}</p><p>{item.kit_links.reviews}</p></td></tr>)}</tbody>
               </table>
             </div>
           </section>
@@ -522,7 +531,6 @@ export default function SuperAdminArtifacts() {
                     <td className="p-3"><div className="font-semibold">{item.owner_email || '—'}</div></td>
                     <td className="p-3"><div className="font-semibold">{item.profile_slug ? `/${item.profile_slug}` : 'Sin perfil'}</div>{item.kit_bound && <p className="text-xs text-slate-500">{destinationLabel(item.destination)}</p>}</td>
                     <td className="p-3 text-xs text-slate-500">{formatDate(item.created_at)}</td>
-                    <td className="p-3"><button onClick={() => { setRotatedCode(''); void openDetail(item) }} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-black text-slate-700">Gestionar</button></td>
                   </tr>
                 ))}
                 {!loadingInventory && filteredArtifacts.length === 0 && <tr><td colSpan={8} className="p-8 text-center text-slate-400">No hay productos con estos filtros.</td></tr>}
@@ -576,8 +584,8 @@ export default function SuperAdminArtifacts() {
               <p className="text-sm font-black text-amber-950">Código de activación</p>
               {['available', 'unassigned'].includes(selected.status) && !selected.owner_user_id ? (
                 <>
-                  <p className="mt-1 text-xs leading-5 text-amber-900/70">El secreto original no se almacena y no puede mostrarse otra vez. Mientras el producto no haya sido reclamado, puedes revocar el código activo y emitir uno nuevo.</p>
-                  <div className="mt-3 flex flex-col gap-2 sm:flex-row"><input type="datetime-local" value={rotateExpiresAt} onChange={event => setRotateExpiresAt(event.target.value)} className="flex-1 rounded-xl border border-amber-200 bg-white px-3 py-3 text-sm" /><button disabled={saving} onClick={() => void rotateActivationCode()} className="rounded-xl bg-amber-600 px-4 py-3 text-sm font-black text-white disabled:opacity-40">Emitir nuevo código</button></div>
+                  <p className="mt-1 text-xs leading-5 text-amber-900/70">Puedes renovar la credencial interna de un producto que todavía no ha sido reclamado.</p>
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row"><input type="datetime-local" value={rotateExpiresAt} onChange={event => setRotateExpiresAt(event.target.value)} className="flex-1 rounded-xl border border-amber-200 bg-white px-3 py-3 text-sm" /><button disabled={saving} onClick={() => void rotateActivationCode()} className="rounded-xl bg-amber-600 px-4 py-3 text-sm font-black text-white disabled:opacity-40">Renovar credencial</button></div>
                 </>
               ) : (
                 <div className="mt-3 rounded-xl bg-white px-4 py-3">
@@ -585,7 +593,6 @@ export default function SuperAdminArtifacts() {
                   <p className="mt-1 text-xs leading-5 text-slate-500">Este producto ya fue reclamado. No se emite otro código de activación sobre el mismo producto porque el código es de un solo uso. Para cambiar el perfil utiliza Destino dinámico; para un producto nuevo genera un nuevo código/producto.</p>
                 </div>
               )}
-              {rotatedCode && <div className="mt-4 rounded-xl bg-white p-4"><p className="text-[10px] font-black uppercase text-amber-700">Nuevo secreto · guardar ahora</p><div className="mt-2 flex items-center justify-between gap-3"><code className="break-all text-lg font-black">{rotatedCode}</code><button onClick={() => void copyValue('rotated', rotatedCode)} className="rounded-lg bg-slate-950 px-3 py-2 text-xs font-black text-white">{copied === 'rotated' ? 'Copiado' : 'Copiar'}</button></div></div>}
             </div>
 
             <div className="mt-6 rounded-2xl border border-slate-200 p-4">

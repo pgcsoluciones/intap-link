@@ -1,3 +1,6 @@
+import {useKitSectionLinks} from '../shared/useKitSectionLinks'
+import {useProfileQrDownload} from '../shared/useProfileQrDownload'
+import {isFreeDemoDelegationActive} from '../../../lib/freeDemoDelegation'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiDelete, apiGet, apiPost, apiPut } from '../../../lib/api'
@@ -87,6 +90,40 @@ export default function FreeBankAccounts() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [message, setMessage] = useState('')
+  const [profileId,setProfileId]=useState('')
+  const delegatedDemo=isFreeDemoDelegationActive()
+  const kitLinks=useKitSectionLinks(profileId,!delegatedDemo)
+  const bankUrl=kitLinks?.banks || ''
+
+  const bankQr=useProfileQrDownload({
+    targetUrl:bankUrl,
+    filename:'kawlink-cuentas-bancarias.png',
+    onFeedback:setMessage,
+    description:'Este QR abre el enlace permanente de tus cuentas bancarias.',
+    imageAlt:'Código QR de cuentas bancarias'
+  })
+
+  useEffect(()=>{
+    let active=true
+    if(delegatedDemo) return
+    apiGet('/me').then((response:any)=>{
+      if(active && response?.ok){
+        setProfileId(String(response.data?.profile_id || ''))
+      }
+    }).catch(()=>{})
+    return ()=>{active=false}
+  },[delegatedDemo])
+
+  async function copyBankLink(){
+    if(!bankUrl) return
+    try{
+      await navigator.clipboard.writeText(bankUrl)
+      setMessage('✓ Enlace BK copiado.')
+    }catch{
+      setMessage('No se pudo copiar. Selecciona el enlace.')
+    }
+  }
+
 
   const remaining = useMemo(() => Math.max(0, maxAccounts - accounts.length), [maxAccounts, accounts.length])
   const missingFields = useMemo(() => {
@@ -263,6 +300,19 @@ export default function FreeBankAccounts() {
         </section>
 
         {message && <p className={`mt-4 rounded-2xl border px-4 py-3 text-sm font-black shadow-sm ${message.startsWith('✓') ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>{message}</p>}
+
+          {enabled && accounts.length>0 && bankUrl && (
+            <section className="mt-5 rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="text-lg font-black">Enlace permanente BK</h2>
+              <p className="mt-2 text-sm text-slate-600">Comparte tus cuentas bancarias sin cambiar el QR cuando edites tu presentación.</p>
+              <input readOnly value={bankUrl} className="mt-3 w-full min-w-0 rounded-xl border p-3 text-sm"/>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <button type="button" onClick={()=>void copyBankLink()} className="rounded-xl border p-3 text-sm font-bold">Copiar enlace</button>
+                <button type="button" disabled={bankQr.qrBusy} onClick={()=>void bankQr.previewQr()} className="rounded-xl bg-slate-950 p-3 text-sm font-bold text-white">Descargar QR BK</button>
+              </div>
+              {bankQr.qrModal}
+            </section>
+          )}
 
         {(accounts.length < maxAccounts || editingId) && (
           <section className="mt-5 rounded-[26px] border border-slate-200 bg-white p-5 shadow-sm">

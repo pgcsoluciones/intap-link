@@ -121,7 +121,6 @@ export function ArtifactManager() {
         <Link to="/admin" className="text-xs font-bold text-slate-500">← Volver al panel</Link>
         <div className="mt-5 mb-7 flex flex-wrap items-end justify-between gap-4"><div><p className="text-[11px] font-black uppercase tracking-[0.22em] text-cyan-600">KAWVO LINK</p><h1 className="mt-2 text-3xl font-black">Mis productos físicos</h1></div><Link to="/admin/artifacts/activate" className="rounded-xl bg-slate-950 px-4 py-3 text-xs font-black text-white">{productCta}</Link></div>
         <p className="mb-5 text-sm leading-6 text-slate-600">Administra los productos vinculados a tu cuenta.</p>
-        {me?.profile_id && <a href={'https://wa.me/18097059802?text='+encodeURIComponent('Hola, quiero solicitar una ampliación de mi kit Kawlink para '+(me.slug||'mi presentación')+'.')} target="_blank" rel="noopener noreferrer" className="mb-5 block rounded-xl border border-cyan-200 bg-white p-3 text-center text-sm font-bold text-cyan-800">Solicitar ampliación de kit</a>}
         {message && <p className="mb-4 rounded-xl bg-cyan-50 px-3 py-2 text-sm font-bold text-cyan-700">{message}</p>}
 
         <label className="mb-4 block text-sm font-bold">Filtrar por destino<select className="mt-1 block w-full rounded-xl border p-3" value={destinationFilter} onChange={e=>setDestinationFilter(e.target.value)}><option value="all">Todos</option><option value="profile">Presentación</option><option value="banks">Cuentas bancarias</option><option value="reviews">Reseñas</option></select></label>

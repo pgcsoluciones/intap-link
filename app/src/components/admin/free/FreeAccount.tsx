@@ -1,3 +1,4 @@
+import {useKitSectionLinks} from '../shared/useKitSectionLinks'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { apiDelete, apiGet, apiPost, apiUpload } from '../../../lib/api'
@@ -14,6 +15,7 @@ import { isFreeDemoDelegationActive, clearFreeDemoDelegation } from '../../../li
 import { getKawvoShellReturn, isKawvoShellPreviewHost, KAWVO_SHELL_PREVIEW_ROUTE } from './KawvoShellReturn'
 
 type MeData = {
+  profile_id?: string | null
   email?: string | null
   name?: string | null
   slug?: string | null
@@ -110,6 +112,7 @@ export default function FreeAccount() {
 
   const webUrl = useMemo(() => (import.meta.env.VITE_WEB_URL ?? 'https://intaprd.com').replace(/\/$/, ''), [])
   const publicUrl = me?.slug ? `${webUrl}/${me.slug}` : ''
+  const kitLinks=useKitSectionLinks(me?.profile_id || '',!delegatedDemo)
   const {qrBusy,previewQr,qrModal}=useProfileQrDownload({targetUrl:publicUrl,filename:`kawvo-${me?.slug || 'perfil'}-qr.png`,onFeedback:setShareFeedback})
   const pwaInstallUrl = `${window.location.origin}/admin/free/home`
 
@@ -212,7 +215,7 @@ export default function FreeAccount() {
 
   const shareBankAccounts = async () => {
     if (!publicUrl) return
-    const url = `${publicUrl}?share=bancos#bancos`
+    const url = kitLinks?.banks || `${publicUrl}?share=bancos#bancos`
     const text = 'Te comparto mis datos bancarios para transferencias.'
     setShareFeedback('')
     try {

@@ -12,4 +12,23 @@ Reutilizar intap_artifacts, artifact_activation_codes, artifact_display_identifi
 KIT-A: auditoría, contrato, datos, motor y compatibilidad. KIT-B: Super Admin, ampliación, Mis productos, pruebas integrales. KIT-C: Preview, QA propietario, integración exacta, CI, autorización productiva explícita, despliegue y QA final. Resolver observaciones no bloqueantes dentro del lote. No repetir despliegues ambiguos. OPS separados, evidencias y rollback. No tocar Producción durante A/B.
 
 ## Auditoría inicial
-B2_DYNAMIC_ARTIFACTS_HANDOFF_2026-08-11.md confirma resolución 302 no-store por slug actual. 0027_intap_artifacts.sql confirma inventario, propietario, perfil, estados y secreto de activación separado. artifact-controls.ts contiene suspensión/reactivación/desvinculación y link-current; scan-status.ts contiene puertas de publicación y Team. artifacts.ts restringe formato de public_code. Deben auditarse resolver efectivo, middleware, rutas UI, multicuenta y patrocinados antes de implementar. Sin cambios funcionales todavía.
+B2_DYNAMIC_ARTIFACTS_HANDOFF_2026-08-11.md confirma resolución 302 no-store por slug actual. 0027_intap_artifacts.sql confirma inventario, propietario, perfil, estados y secreto de activación separado. artifact-controls.ts contiene suspensión/reactivación/desvinculación y link-current; scan-status.ts contiene puertas de publicación y Team. artifacts.ts restringe formato de public_code. Deben auditarse resolver efectivo, middleware, rutas UI, multicuenta y patrocinados antes de implementar. Implementación funcional desarrollada; aceptación final pendiente de QA Preview.
+
+
+## Correctivo KIT-R01
+
+- Cada producto nuevo generado por el flujo base incorpora tres enlaces permanentes: principal, BK y RS.
+- Los enlaces complementarios derivan del identificador principal y no crean inventario físico adicional.
+- BK y RS resuelven dinámicamente el slug vigente del perfil vinculado.
+- Los enlaces complementarios no constituyen credenciales de activación.
+- Se conserva LINK-FIRST para el producto principal.
+- La credencial de activación permanece interna.
+- Generación individual y masiva de hasta 100 productos.
+- Ampliación administrativa simultánea con cantidades independientes BK y RS.
+- El propietario descarga los QR desde las secciones correspondientes.
+- Se elimina la solicitud comercial de ampliación desde Mis productos.
+- Se protege la vinculación de kits base y ampliaciones mediante guardas SQL.
+- Migración aditiva 0156_artifact_base_kits.sql.
+- Pruebas HTTP locales: generación, autorización, idempotencia, ampliación y resolución.
+- Pendiente: CI del candidato, migración Preview, capacidad D1 remota, QA LINK-FIRST y selección de cuenta activa en interfaz.
+- No constituye autorización de merge ni despliegue a Producción.

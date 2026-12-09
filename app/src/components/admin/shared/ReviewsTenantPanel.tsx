@@ -1,3 +1,4 @@
+import {useKitSectionLinks} from './useKitSectionLinks'
 import { useCallback, useEffect, useState } from 'react'
 import { apiGet, apiPut } from '../../../lib/api'
 import { normalizeGoogleReviewUrl } from '../../../../../shared/google-review-link'
@@ -14,6 +15,10 @@ export default function ReviewsTenantPanel(props:PanelProps){
   return <ReviewsTenantPanelForProfile key={JSON.stringify([props.endpoint??'/me/profile/reviews',props.profileId,props.scopeQuery??''])} {...props}/>
 }
 function ReviewsTenantPanelForProfile({profileId,endpoint='/me/profile/reviews',showAccessStatus=false,homeShortcut=false,scopeQuery='',publication,onPendingChange}:PanelProps){
+  const kitLinks=useKitSectionLinks(
+    profileId,
+    endpoint==='/me/profile/reviews' && !scopeQuery
+  )
   const path=endpoint+'/'+encodeURIComponent(profileId)
   const requestPath=path+(scopeQuery?'?'+scopeQuery:'')
   const [data,setData]=useState<Settings|null>(null)
@@ -53,8 +58,8 @@ function ReviewsTenantPanelForProfile({profileId,endpoint='/me/profile/reviews',
   if(loadError)return <p role="status" className="text-sm text-slate-600">Reseñas no está disponible temporalmente.</p>
   if(!data)return showAccessStatus?<p role="status" className="rounded-xl border bg-white p-4 text-sm text-slate-600">{unavailable?'Reseñas no está disponible para esta cuenta.':'Cargando configuración de reseñas…'}</p>:null
   if(homeShortcut&&!expanded)return <button type="button" onClick={()=>setExpanded(true)} className="flex min-h-16 w-full min-w-0 items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-left text-slate-800"><KawvoActionContent name="reviews" title="Reseñas" detail="Google, QR y estadísticas"/></button>
-  const shareUrl=publication?publication.publicUrl+'?share=reviews#resenas':data.publicUrl+'?share=reviews#resenas'
-  const qrUrl=publication?publication.publicUrl+'?src=reviews-qr#resenas':data.publicUrl+'?src=reviews-qr#resenas'
+  const shareUrl=kitLinks?.reviews || (publication?publication.publicUrl+'?share=reviews#resenas':data.publicUrl+'?share=reviews#resenas')
+  const qrUrl=kitLinks?.reviews || (publication?publication.publicUrl+'?src=reviews-qr#resenas':data.publicUrl+'?src=reviews-qr#resenas')
   const published=publication?.published??data.published
   const canShare=data.enabled&&published&&Boolean((publication?.publicUrl??data.publicUrl)&&data.googleReviewUrl)
   const effectiveUrl=searchDraft===null?url:searchDraft

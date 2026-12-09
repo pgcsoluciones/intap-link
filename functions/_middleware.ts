@@ -525,7 +525,7 @@ ${seoHeadHtml}
   const artifactMatch = url.pathname.match(/^\/l\/([^/]+)\/?$/i);
   if (artifactMatch) {
     const publicCode = decodeURIComponent(artifactMatch[1]).trim().toUpperCase();
-    if (!/^[A-Z2-9]{8,24}$/.test(publicCode)) {
+    if (!/^(?:(?:BK|RS)-)?[A-Z2-9]{8,24}$/.test(publicCode)) {
       return withSecurityHeaders(new Response('Artefacto no encontrado.', {
         status: 404,
         headers: { 'Content-Type': 'text/plain; charset=UTF-8', 'Cache-Control': 'no-store' },
@@ -546,6 +546,23 @@ ${seoHeadHtml}
     }
 
     if (!resolution.ok) {
+      // Principal products may require activation or owner onboarding.
+      // The existing SPA and scan/status enforce their actual authority.
+      // Complementary BK/RS links must never enter the activation flow.
+      if (/^[A-Z2-9]{8,24}$/.test(publicCode)
+          && [409,410].includes(resolution.status)
+          && ['GET','HEAD'].includes(context.request.method.toUpperCase())) {
+        const shell = await context.env.ASSETS.fetch(
+          new URL('/index.html', context.request.url)
+        );
+        const headers = new Headers(shell.headers);
+        headers.set('Cache-Control', 'no-store');
+        return withSecurityHeaders(new Response(shell.body, {
+          status: shell.status,
+          headers,
+        }));
+      }
+
       const status = resolution.status === 410 || resolution.status === 409
         ? resolution.status
         : resolution.status >= 500 ? 503 : 404;

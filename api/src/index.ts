@@ -1,4 +1,4 @@
-import { kitRedirectPath, isKitDestination } from './kit-destinations'
+import { kitRedirectPath, isKitDestination, parseKitPublicCode, kitBaseLinks } from './kit-destinations'
 import { readIntapSelection, matchesActiveIntapTab } from './intap-active-account'
 import { registerLinkReviewRoutes } from './reviews/link-adapter'
 import { registerSponsoredReviewRoutes } from './reviews/sponsored-adapter'
@@ -803,81 +803,161 @@ app.post('/api/v1/public/artifacts/activation/inspect', (c) => c.json({
   ok:false,code:'legacy_activation_retired',error:'Abre el enlace del producto o escanea su QR/NFC para activar.'
 },410))
 
-// Provisioning is deliberately admin-only. The plaintext activation code is
-// returned exactly once to the operator; only its SHA-256 hash is persisted.
+// Provisioning is deliberately admin-only. Activation credentials remain
+// internal. Each new principal artifact includes permanent BK and RS links.
 app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
   let body: any
-  try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
+  try { body = await c.req.json() }
+  catch { return c.json({ok:false,error:'JSON inválido.'},400) }
 
   const productType = String(body?.product_type || 'other').trim().toLowerCase()
-  if (!(ARTIFACT_PRODUCT_TYPES as readonly string[]).includes(productType)) {
-    return c.json({ ok: false, error: 'Tipo de producto inválido.' }, 400)
+  const quantity = body?.quantity ?? 1
+  const expiresAt = body?.expires_at || null
+  const requestId = typeof body?.request_id === 'string'
+    ? body.request_id.trim() : crypto.randomUUID()
+
+  if (!(ARTIFACT_PRODUCT_TYPES as readonly string[]).includes(productType)
+      || !Number.isInteger(quantity) || quantity < 1 || quantity > 100
+      || !/^[a-zA-Z0-9_-]{16,100}$/.test(requestId)) {
+    return c.json({ok:false,error:'Solicitud inválida.'},400)
   }
 
-  const publicCode = generateHumanCode(10)
-  const activationCode = generateHumanCode(20)
-  const artifactId = crypto.randomUUID()
-  const activationId = crypto.randomUUID()
-  const activationHash = await hashActivationCode(activationCode)
-
-  const lastPhysical=await c.env.DB.prepare("SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line='L'").first()
-  const physicalSeq=Number((lastPhysical as any)?.last||0)+1
-  if(physicalSeq>32767)return c.json({ok:false,error:'Serie física Link agotada.'},409)
-  const physicalAlphabet='0123456789ABCDEFGHJKLMNPQRSTUVWXYZ'
-  let v=physicalSeq+340,part=''
-  for(let j=0;j<3;j++){part=physicalAlphabet[v%physicalAlphabet.length]+part;v=Math.floor(v/physicalAlphabet.length)}
-  const displayCode='L'+part
-  try {
-    await c.env.DB.batch([
-      c.env.DB.prepare(
-        `INSERT INTO intap_artifacts
-          (id, public_code, product_type, status, created_at, updated_at)
-         VALUES (?, ?, ?, 'available', datetime('now'), datetime('now'))`
-      ).bind(artifactId, publicCode, productType),
-      c.env.DB.prepare('INSERT INTO artifact_display_identifiers(artifact_id,display_code,product_line,sequence_number) VALUES (?,?,?,?)').bind(artifactId,displayCode,'L',physicalSeq),
-      c.env.DB.prepare(
-        `INSERT INTO artifact_activation_codes
-          (id, artifact_id, activation_code_hash, status, expires_at, created_at)
-         VALUES (?, ?, ?, 'active', ?, datetime('now'))`
-      ).bind(activationId, artifactId, activationHash, body?.expires_at || null),
-    ])
-  } catch (error) {
-    console.error('[POST /admin/artifacts]', error)
-    return c.json({ ok: false, error: 'No se pudo crear el artefacto.' }, 500)
+  if (expiresAt !== null &&
+      (typeof expiresAt !== 'string' ||
+       !Number.isFinite(Date.parse(expiresAt)))) {
+    return c.json({ok:false,error:'Vencimiento inválido.'},400)
   }
 
-  return c.json({
-    ok: true,
-    data: {
-      id: artifactId,
-      public_code: publicCode,
-      display_code: displayCode,
-      activation_code: activationCode,
-      product_type: productType,
-      status: 'available',
-      public_url: publicArtifactUrl(artifactWebOrigin(c), publicCode),
-      warning: 'Guarda el código de activación. No se puede recuperar después.',
-    },
-  }, 201)
+  const fingerprint = JSON.stringify([
+    'base-kit-v1',productType,quantity,expiresAt
+  ])
+
+  const response = (products:any[],status:200|201) =>
+    c.json({ok:true,data:quantity===1?products[0]:products},status)
+
+  const previous = await c.env.DB.prepare(
+    'SELECT fingerprint,response_json FROM artifact_kit_requests WHERE id=?'
+  ).bind(requestId).first()
+
+  if (previous) {
+    if (previous.fingerprint !== fingerprint)
+      return c.json({ok:false,error:'Solicitud ya utilizada.'},409)
+    return response(JSON.parse(String(previous.response_json)),200)
+  }
+
+  for(let attempt=0;attempt<3;attempt++){
+    const last = await c.env.DB.prepare(
+      "SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line='L'"
+    ).first()
+
+    const first = Number(last?.last || 0)+1
+
+    if(first+quantity-1>32767)
+      return c.json({ok:false,error:'Serie física agotada.'},409)
+
+    const statements:D1PreparedStatement[]=[]
+    const products=[]
+
+    for(let i=0;i<quantity;i++){
+      const id=crypto.randomUUID()
+      const publicCode=generateHumanCode(10)
+      const activationHash=await hashActivationCode(generateHumanCode(20))
+      const seq=first+i
+      const alphabet='0123456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+      let v=seq+340,part=''
+
+      for(let j=0;j<3;j++){
+        part=alphabet[v%alphabet.length]+part
+        v=Math.floor(v/alphabet.length)
+      }
+
+      const displayCode='L'+part
+      const publicUrl=publicArtifactUrl(artifactWebOrigin(c),publicCode)
+
+      statements.push(
+        c.env.DB.prepare(
+          "INSERT INTO intap_artifacts(id,public_code,product_type,status,created_at,updated_at) VALUES (?,?,?,'available',datetime('now'),datetime('now'))"
+        ).bind(id,publicCode,productType),
+
+        c.env.DB.prepare(
+          "INSERT INTO artifact_display_identifiers(artifact_id,display_code,product_line,sequence_number) VALUES (?,?,'L',?)"
+        ).bind(id,displayCode,seq),
+
+        c.env.DB.prepare(
+          "INSERT INTO artifact_activation_codes(id,artifact_id,activation_code_hash,status,expires_at,created_at) VALUES (?,?,?,'active',?,datetime('now'))"
+        ).bind(crypto.randomUUID(),id,activationHash,expiresAt),
+
+        c.env.DB.prepare(
+          'INSERT INTO artifact_base_kits(artifact_id) VALUES (?)'
+        ).bind(id)
+      )
+
+      products.push({
+        id,
+        public_code:publicCode,
+        display_code:displayCode,
+        product_type:productType,
+        status:'available',
+        public_url:publicUrl,
+        kit_links:kitBaseLinks(publicUrl)
+      })
+    }
+
+    statements.unshift(c.env.DB.prepare(
+      'INSERT INTO artifact_kit_requests(id,fingerprint,response_json) VALUES (?,?,?)'
+    ).bind(requestId,fingerprint,JSON.stringify(products)))
+
+    try {
+      await c.env.DB.batch(statements)
+    } catch(error) {
+      const replay=await c.env.DB.prepare(
+        'SELECT fingerprint,response_json FROM artifact_kit_requests WHERE id=?'
+      ).bind(requestId).first()
+
+      if(replay){
+        if(replay.fingerprint!==fingerprint)
+          return c.json({ok:false,error:'Solicitud ya utilizada.'},409)
+        return response(JSON.parse(String(replay.response_json)),200)
+      }
+
+      if(attempt<2 && /UNIQUE constraint failed: (artifact_display_identifiers\.|intap_artifacts\.public_code)/i.test(String(error)))
+        continue
+
+      console.error('[base-kit]',error)
+      return c.json({ok:false,error:'No se pudo completar el lote. Conserva el identificador de solicitud.'},409)
+    }
+
+    return response(products,201)
+  }
+
+  return c.json({ok:false,error:'Conflicto de inventario.'},409)
 })
+
 
 // Public resolver consumed by Pages Functions. It returns no profile content,
 // only a validated slug target; inactive/revoked artifacts never redirect.
 app.get('/api/v1/public/artifacts/:publicCode/resolve', async (c) => {
-  const publicCode = String(c.req.param('publicCode') || '').trim().toUpperCase()
-  if (!isPublicCodeShape(publicCode)) return c.json({ ok: false, error: 'Artefacto no encontrado.' }, 404)
+  const parsed = parseKitPublicCode(
+    String(c.req.param('publicCode') || '')
+  )
+  if (!parsed) return c.json({ ok: false, error: 'Artefacto no encontrado.' }, 404)
+  const publicCode = parsed.publicCode
 
   const row = await c.env.DB.prepare(
     `SELECT a.public_code, a.status, a.profile_id,
-            p.slug, p.is_active, p.is_published, km.destination AS kit_destination
+            p.slug, p.is_active, p.is_published, km.destination AS kit_destination, bk.artifact_id AS base_kit_id
        FROM intap_artifacts a
        LEFT JOIN profiles p ON p.id = a.profile_id
        LEFT JOIN artifact_kit_metadata km ON km.artifact_id = a.id
+       LEFT JOIN artifact_base_kits bk ON bk.artifact_id = a.id
       WHERE a.public_code = ? LIMIT 1`
   ).bind(publicCode).first()
 
   if (!row) return c.json({ ok: false, error: 'Artefacto no encontrado.' }, 404)
   const artifact = row as any
+  if (parsed.destination && !artifact.base_kit_id) {
+    return c.json({ ok: false, error: 'Enlace no encontrado.' }, 404)
+  }
   if (!['activated'].includes(String(artifact.status))) {
     return c.json({ ok: false, error: 'Artefacto no disponible.' }, 410)
   }
@@ -896,7 +976,7 @@ app.get('/api/v1/public/artifacts/:publicCode/resolve', async (c) => {
     data: {
       public_code: publicCode,
       profile_id: artifact.profile_id,
-      redirect_path: kitRedirectPath(String(artifact.slug), isKitDestination(artifact.kit_destination) ? artifact.kit_destination : 'profile'),
+      redirect_path: kitRedirectPath(String(artifact.slug), parsed.destination || (isKitDestination(artifact.kit_destination) ? artifact.kit_destination : 'profile')),
     },
   }, 200, {
     'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -941,7 +1021,10 @@ function normalizeSuperAdminArtifact(c: any, row: any) {
 const SUPERADMIN_ARTIFACT_SELECT = `
   SELECT
     a.id, a.public_code, di.display_code, a.product_type, a.status,
-    COALESCE(km.destination,'profile') AS destination, CASE WHEN km.artifact_id IS NULL THEN 0 ELSE 1 END AS kit_bound,
+    COALESCE(km.destination,'profile') AS destination, CASE WHEN km.artifact_id IS NOT NULL OR EXISTS (
+              SELECT 1 FROM artifact_base_kits bk
+              WHERE bk.artifact_id=a.id
+            ) THEN 1 ELSE 0 END AS kit_bound,
     a.owner_user_id, a.profile_id, a.activated_at, a.created_at, a.updated_at,
     u.email AS owner_email,
     p.slug AS profile_slug, p.name AS profile_name,
@@ -1016,11 +1099,47 @@ app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support')
   const profileId = typeof body?.profile_id === 'string' ? body.profile_id.trim() : ''
   const requestId = typeof body?.request_id === 'string' ? body.request_id.trim() : ''
   if (!/^[a-zA-Z0-9_-]{16,100}$/.test(requestId)) return c.json({ok:false,error:'Identificador de solicitud inválido.'},400)
-  const quantity = body?.quantity
-  const destination = body?.destination
   const productType = body?.product_type
-  if (!profileId || !Number.isInteger(quantity) || quantity < 1 || quantity > 25 || !isKitDestination(destination) || !(ARTIFACT_PRODUCT_TYPES as readonly string[]).includes(productType)) return c.json({ok:false,error:'Solicitud inválida.'},400)
-  const fingerprint = JSON.stringify([profileId,quantity,destination,productType])
+  const mixed = body?.banks_quantity !== undefined ||
+                body?.reviews_quantity !== undefined
+
+  let destinations: Array<'profile'|'banks'|'reviews'> = []
+  let fingerprint: string
+
+  if (!profileId ||
+      !(ARTIFACT_PRODUCT_TYPES as readonly string[]).includes(productType))
+    return c.json({ok:false,error:'Solicitud inválida.'},400)
+
+  if(mixed){
+    const bk=body?.banks_quantity ?? 0
+    const rs=body?.reviews_quantity ?? 0
+
+    if(body?.quantity !== undefined || body?.destination !== undefined ||
+       !Number.isInteger(bk) || !Number.isInteger(rs) ||
+       bk<0 || rs<0 || bk+rs<1 || bk+rs>25)
+      return c.json({ok:false,error:'Cantidades inválidas.'},400)
+
+    destinations=[
+      ...Array<'banks'>(bk).fill('banks'),
+      ...Array<'reviews'>(rs).fill('reviews')
+    ]
+
+    fingerprint=JSON.stringify([
+      'mixed-kit-v1',profileId,bk,rs,productType
+    ])
+  }else{
+    const quantity=body?.quantity
+    const destination=body?.destination
+
+    if(!Number.isInteger(quantity) || quantity<1 || quantity>25 ||
+       !isKitDestination(destination))
+      return c.json({ok:false,error:'Solicitud inválida.'},400)
+
+    destinations=Array(quantity).fill(destination)
+    fingerprint=JSON.stringify([profileId,quantity,destination,productType])
+  }
+
+  const quantity=destinations.length
   const previous = await c.env.DB.prepare("SELECT fingerprint,response_json FROM artifact_kit_requests WHERE id=?").bind(requestId).first()
   if (previous) {
     if (previous.fingerprint !== fingerprint) return c.json({ok:false,error:'Solicitud ya utilizada.'},409)
@@ -1036,6 +1155,7 @@ app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support')
   const statements: D1PreparedStatement[] = []
   const products = []
   for(let i=0;i<quantity;i++){
+    const destination=destinations[i]
     const id=crypto.randomUUID(), publicCode=generateHumanCode(10), seq=start+i
     const alphabet='0123456789ABCDEFGHJKLMNPQRSTUVWXYZ'
     let v=seq+340, part=''
@@ -1070,7 +1190,7 @@ app.patch('/api/v1/superadmin/artifacts/:id/profile', requireSuperAdmin('support
   const profileId = body?.profile_id == null || body.profile_id === '' ? null : String(body.profile_id).trim()
 
   const artifact = await c.env.DB.prepare(
-    'SELECT a.id, a.status, km.artifact_id AS kit_id FROM intap_artifacts a LEFT JOIN artifact_kit_metadata km ON km.artifact_id=a.id WHERE a.id = ? LIMIT 1'
+    'SELECT a.id, a.status, COALESCE(km.artifact_id,( SELECT bk.artifact_id FROM artifact_base_kits bk WHERE bk.artifact_id=a.id )) AS kit_id FROM intap_artifacts a LEFT JOIN artifact_kit_metadata km ON km.artifact_id=a.id WHERE a.id = ? LIMIT 1'
   ).bind(id).first()
   if (!artifact) return c.json({ ok: false, error: 'Producto no encontrado.' }, 404)
   if (!['activated', 'suspended'].includes(String((artifact as any).status))) {
@@ -1087,7 +1207,7 @@ app.patch('/api/v1/superadmin/artifacts/:id/profile', requireSuperAdmin('support
   }
 
   const changed = await c.env.DB.prepare(
-    "UPDATE intap_artifacts SET profile_id = ?, updated_at = datetime('now') WHERE id = ? AND status IN ('activated','suspended') AND NOT EXISTS (SELECT 1 FROM artifact_kit_metadata km WHERE km.artifact_id=intap_artifacts.id)"
+    "UPDATE intap_artifacts SET profile_id = ?, updated_at = datetime('now') WHERE id = ? AND status IN ('activated','suspended') AND NOT EXISTS (SELECT 1 FROM artifact_kit_metadata km WHERE km.artifact_id=intap_artifacts.id) AND NOT EXISTS (SELECT 1 FROM artifact_base_kits bk WHERE bk.artifact_id=intap_artifacts.id)"
   ).bind(profileId, id).run()
   if (Number(changed.meta.changes || 0) !== 1) return c.json({ok:false,error:'El producto cambió durante la operación.'},409)
 
@@ -1176,9 +1296,8 @@ app.post('/api/v1/superadmin/artifacts/:id/activation-code/rotate', requireSuper
     data: {
       artifact_id: id,
       public_code: (artifact as any).public_code,
-      activation_code: activationCode,
       expires_at: expiresAt,
-      warning: 'Guarda el nuevo código ahora. El secreto no puede recuperarse después.',
+      credential_rotated: true,
     },
   }, 201)
 })
@@ -1380,6 +1499,50 @@ me.patch('/artifacts/:id/kit-metadata', async (c) => {
   return c.json({ok:true})
 })
 
+me.get('/artifacts/kit-links', async (c) => {
+  const userId = c.get('userId')
+  const scope = await kitOwnerScope(c,userId)
+
+  if(scope===false)
+    return c.json({ok:false,error:'Perfil no disponible.'},404)
+
+  const requestedProfileId=String(c.req.query('profile_id') || '').trim()
+  const profileId=scope === null ? requestedProfileId : scope
+
+  const rows=await c.env.DB.prepare(
+    `SELECT a.public_code,a.profile_id
+       FROM intap_artifacts a
+       JOIN artifact_base_kits bk ON bk.artifact_id=a.id
+       JOIN profiles p ON p.id=a.profile_id
+      WHERE a.owner_user_id=?
+        AND p.user_id=?
+        AND a.status='activated'
+        AND p.is_active=1
+        AND p.is_published=1
+        AND (? IS NULL OR a.profile_id=?)
+        AND (?='' OR a.profile_id=?)
+      ORDER BY a.created_at ASC,a.id ASC
+      LIMIT 2`
+  ).bind(userId,userId,scope,scope,profileId,profileId).all()
+
+  const items=rows.results || []
+
+  if(!items.length)
+    return c.json({ok:true,data:null},200,{'Cache-Control':'no-store'})
+
+  if(items.some(row=>row.profile_id!==items[0].profile_id))
+    return c.json({ok:true,data:null},200,{'Cache-Control':'no-store'})
+
+  const links=kitBaseLinks(
+    publicArtifactUrl(artifactWebOrigin(c),String(items[0].public_code))
+  )
+
+  return c.json({
+    ok:true,
+    data:{profile_id:items[0].profile_id,...links}
+  },200,{'Cache-Control':'no-store'})
+})
+
 me.get('/artifacts', async (c) => {
   const userId = c.get('userId') as string
   const scope = await kitOwnerScope(c,userId)
@@ -1388,7 +1551,10 @@ me.get('/artifacts', async (c) => {
     `SELECT a.id, a.public_code, a.product_type, a.status, a.profile_id,
             a.activated_at, a.created_at, a.updated_at,
             p.slug as profile_slug, p.name as profile_name, di.display_code,
-            COALESCE(km.destination,'profile') AS destination, CASE WHEN km.artifact_id IS NULL THEN 0 ELSE 1 END AS kit_bound,
+            COALESCE(km.destination,'profile') AS destination, CASE WHEN km.artifact_id IS NOT NULL OR EXISTS (
+              SELECT 1 FROM artifact_base_kits bk
+              WHERE bk.artifact_id=a.id
+            ) THEN 1 ELSE 0 END AS kit_bound,
             COALESCE(pm.name,'') AS name, COALESCE(pm.location,'') AS location
        FROM intap_artifacts a
        LEFT JOIN profiles p ON p.id = a.profile_id
@@ -1462,7 +1628,7 @@ me.patch('/artifacts/:id/profile', async (c) => {
     `UPDATE intap_artifacts
         SET profile_id = ?, updated_at = datetime('now')
       WHERE id = ? AND owner_user_id = ? AND status = 'activated'
-        AND NOT EXISTS (SELECT 1 FROM artifact_kit_metadata km WHERE km.artifact_id=intap_artifacts.id)`
+        AND NOT EXISTS (SELECT 1 FROM artifact_kit_metadata km WHERE km.artifact_id=intap_artifacts.id) AND NOT EXISTS (SELECT 1 FROM artifact_base_kits bk WHERE bk.artifact_id=intap_artifacts.id)`
   ).bind(profileId, artifactId, userId).run()
   if (Number((result as any)?.meta?.changes || 0) !== 1) {
     return c.json({ ok: false, error: 'Artefacto no encontrado o no pertenece a tu cuenta.' }, 404)
