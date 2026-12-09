@@ -1439,6 +1439,8 @@ me.post('/artifacts/activate-direct', (c) => c.json({ok:false,code:'legacy_activ
 me.patch('/artifacts/:id/profile', async (c) => {
   const userId = c.get('userId') as string
   const artifactId = c.req.param('id')
+  const scope = await kitOwnerScope(c,userId)
+  if (scope === false || scope !== null) return c.json({ok:false,error:'Usa la administración de la cuenta activa.'},403)
   let body: any
   try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
 
