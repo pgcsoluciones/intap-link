@@ -408,5 +408,29 @@ assert.equal(count('intap_artifacts'),inventoryBefore)
 assert.equal(count('artifact_base_kits'),kitsBefore)
 console.log('PASS: recuperacion repetida sin mutacion de inventario')
 
+// Multicuenta: the selected profile and tab must match the session.
+const activeId='11111111-1111-4111-8111-111111111111'
+const otherId='22222222-2222-4222-8222-222222222222'
+db.exec("UPDATE users SET email='intapcard@gmail.com' WHERE id='owner'")
+db.prepare("UPDATE profiles SET id=? WHERE id='profile-1'").run(activeId)
+db.prepare("UPDATE intap_artifacts SET profile_id=? WHERE profile_id='profile-1'").run(activeId)
+db.prepare("INSERT INTO profiles VALUES (?,'owner','otro-negocio','Otro',1,1)").run(otherId)
+const fingerprint=createHash('sha256').update('owner-session').digest('hex').slice(0,24)
+const tab='a'.repeat(32)
+async function selectedLinks(selection,token,requested=activeId){
+ const headers={'Cookie':'intap_preview_session_id=owner-session'+(selection?'; kawvo_intap_active_account_v1='+encodeURIComponent(selection):'')}
+ if(token) headers['X-Intap-Account-Tab']=token
+ const response=await worker.fetch(new Request('https://app.preview.intaprd.com/api/v1/me/artifacts/kit-links?profile_id='+requested,{headers}),env,ctx)
+ return {status:response.status,body:await response.json()}
+}
+const selection='free:'+activeId+':'+fingerprint+':'+tab
+check(await selectedLinks('',null),404,'Multicuenta sin seleccion')
+check(await selectedLinks(selection,'b'.repeat(32)),404,'Multicuenta pestaña anterior')
+const selected=await selectedLinks(selection,tab,otherId)
+check(selected,200,'Multicuenta conserva alcance activo')
+assert.equal(selected.body.data.profile_id,activeId)
+assert.equal(selected.body.data.banks,product.kit_links.banks)
+check(await selectedLinks('medical:'+activeId+':'+fingerprint+':'+tab,tab),404,'Multicuenta tipo no permitido')
+
 console.log('PASS: GENERACION HTTP KIT COMPLETA')
 db.close()
