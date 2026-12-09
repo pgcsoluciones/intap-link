@@ -1025,6 +1025,7 @@ app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support')
     if (previous.fingerprint !== fingerprint) return c.json({ok:false,error:'Solicitud ya utilizada.'},409)
     return c.json({ok:true,data:JSON.parse(String(previous.response_json))},200)
   }
+  for (let attempt=0; attempt<3; attempt++) {
   const last = await c.env.DB.prepare("SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line='L'").first()
   const start = Number(last?.last || 0)+1
   if (start+quantity-1>32767) return c.json({ok:false,error:'Serie física agotada.'},409)
@@ -1048,10 +1049,14 @@ app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support')
       if (replay.fingerprint !== fingerprint) return c.json({ok:false,error:'Solicitud ya utilizada.'},409)
       return c.json({ok:true,data:JSON.parse(String(replay.response_json))},200)
     }
+    // Retry only a confirmed rolled-back uniqueness conflict; never retry ambiguous failures.
+    if (attempt<2 && /UNIQUE constraint failed: (artifact_display_identifiers\.|intap_artifacts\.public_code)/i.test(String(error))) continue
     console.error('[kit-expand]',error)
     return c.json({ok:false,error:'No se pudo completar el lote. Verifique el inventario antes de reintentar.'},409)
   }
   return c.json({ok:true,data:products},201)
+  }
+  return c.json({ok:false,error:'Conflicto de inventario.'},409)
 })
 
 app.patch('/api/v1/superadmin/artifacts/:id/profile', requireSuperAdmin('support'), async (c) => {
