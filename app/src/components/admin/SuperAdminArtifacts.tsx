@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { apiGet, apiPatch, apiPost } from '../../lib/api'
 import SuperAdminLayout from './SuperAdminLayout'
 import * as XLSX from 'xlsx'
 import { downloadQrFile, downloadQrPng } from '../../../../shared/qr-file-delivery'
 import { qrVectorPdf } from './shared/qr-vector-pdf'
+import { buildLotQrZip } from './shared/qr-lot-zip'
 
 type ProductType = 'card' | 'ping' | 'bracelet' | 'keychain' | 'stand' | 'qr' | 'other'
 type ArtifactStatus = 'unassigned' | 'available' | 'activated' | 'suspended' | 'revoked'
@@ -126,10 +127,16 @@ export default function SuperAdminArtifacts() {
   const [statusFilter, setStatusFilter] = useState('')
   const [productFilter, setProductFilter] = useState('')
   const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [stats, setStats] = useState({total:0,available:0,activated:0,suspended:0})
+  const inventoryRequest = useRef(0)
+  const appliedFilters = useRef({query:'',status:'',product:''})
   const [selected, setSelected] = useState<ArtifactItem | null>(null)
   const detailDialog = useRef<HTMLDialogElement>(null)
   const detailRequest = useRef(0)
   const [exportingBatch, setExportingBatch] = useState(false)
+  const [qrProgress, setQrProgress] = useState('')
+  const batchExportLock = useRef(false)
   const [selectedProfileId, setSelectedProfileId] = useState('')
   const [rotateExpiresAt, setRotateExpiresAt] = useState('')
   const [batchCount, setBatchCount] = useState(10)
@@ -163,21 +170,28 @@ export default function SuperAdminArtifacts() {
     finally { setKitBusy(false) }
   }
 
-  const loadInventory = async () => {
+  const loadInventory = async (targetPage = 1, filters = appliedFilters.current) => {
+    const request = ++inventoryRequest.current
     setLoadingInventory(true)
     try {
-      const params = new URLSearchParams({ limit: '200' })
-      if (query.trim()) params.set('q', query.trim())
-      if (statusFilter) params.set('status', statusFilter)
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((targetPage - 1) * PAGE_SIZE) })
+      if (filters.query.trim()) params.set('q', filters.query.trim())
+      if (filters.status) params.set('status', filters.status)
+      if (filters.product) params.set('product_type', filters.product)
       const [artifactsJson, subscribersJson]: any[] = await Promise.all([
         apiGet(`/superadmin/artifacts?${params.toString()}`),
         apiGet('/superadmin/subscribers?limit=100'),
       ])
 
-      if (!artifactsJson?.ok) throw new Error(artifactsJson?.error || 'No se pudo cargar el inventario.')
-      const items = artifactsJson.data?.items || artifactsJson.data || []
+      if (request !== inventoryRequest.current) return
+      if (!artifactsJson?.ok || !Number.isSafeInteger(artifactsJson.data?.total) || !artifactsJson.data?.stats) throw new Error(artifactsJson?.error || 'No se pudo cargar el inventario completo.')
+      const items = artifactsJson.data.items
+      const lastPage = Math.max(1, Math.ceil(artifactsJson.data.total / PAGE_SIZE))
+      if (targetPage > lastPage) { await loadInventory(lastPage, filters); return }
       setArtifacts(Array.isArray(items) ? items : [])
-      setPage(1)
+      setTotal(artifactsJson.data.total)
+      setStats(artifactsJson.data.stats)
+      setPage(targetPage)
 
       if (subscribersJson?.ok) {
         const subscribers = subscribersJson.data?.subscribers || subscribersJson.data || []
@@ -193,37 +207,29 @@ export default function SuperAdminArtifacts() {
           })))
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo cargar el inventario.')
+      if (request === inventoryRequest.current) setError(err instanceof Error ? err.message : 'No se pudo cargar el inventario.')
     } finally {
-      setLoadingInventory(false)
+      if (request === inventoryRequest.current) setLoadingInventory(false)
     }
   }
 
+  const searchInventory = (product = productFilter) => {
+    const filters = {query,status:statusFilter,product}
+    appliedFilters.current = filters
+    void loadInventory(1, filters)
+  }
   useEffect(() => { void loadInventory() }, [])
-  useEffect(() => { setPage(1) }, [productFilter])
   const selectedId = selected?.id
   useEffect(() => {
     const dialog = detailDialog.current
     if (selectedId && dialog && !dialog.open) dialog.showModal()
   }, [selectedId])
 
-  const stats = useMemo(() => ({
-    total: artifacts.length,
-    available: artifacts.filter(item => item.status === 'available' || item.status === 'unassigned').length,
-    activated: artifacts.filter(item => item.status === 'activated').length,
-    suspended: artifacts.filter(item => item.status === 'suspended').length,
-  }), [artifacts])
-
-  const filteredArtifacts = useMemo(
-    () => productFilter ? artifacts.filter(item => item.product_type === productFilter) : artifacts,
-    [artifacts, productFilter],
-  )
-  const pageCount = Math.max(1, Math.ceil(filteredArtifacts.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const safePage = Math.min(page, pageCount)
-  const pageStart = (safePage - 1) * PAGE_SIZE
-  const pagedArtifacts = filteredArtifacts.slice(pageStart, pageStart + PAGE_SIZE)
-  const shownFrom = filteredArtifacts.length ? pageStart + 1 : 0
-  const shownTo = Math.min(pageStart + PAGE_SIZE, filteredArtifacts.length)
+  const pagedArtifacts = artifacts
+  const shownFrom = total ? (safePage - 1) * PAGE_SIZE + 1 : 0
+  const shownTo = Math.min(safePage * PAGE_SIZE, total)
 
   async function generateKits(quantity:number) {
     if(saving || batchRunning) return
@@ -299,7 +305,8 @@ export default function SuperAdminArtifacts() {
   }
 
   async function downloadBatchExcel(id: string) {
-    if (exportingBatch) return
+    if (batchExportLock.current) return
+    batchExportLock.current = true
     setError('')
     setExportingBatch(true)
     try {
@@ -312,6 +319,28 @@ export default function SuperAdminArtifacts() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo descargar el Excel del lote.')
     } finally {
+      batchExportLock.current = false
+      setExportingBatch(false)
+    }
+  }
+
+  async function downloadBatchQr(id: string) {
+    if (batchExportLock.current) return
+    batchExportLock.current = true
+    setError('')
+    setExportingBatch(true)
+    setQrProgress('Recuperando lote…')
+    try {
+      const json = await apiGet<{ok:boolean;data?:{items:ArtifactItem[]};error?:string}>(`/superadmin/artifacts/${encodeURIComponent(id)}/batch`)
+      const items = json.data?.items
+      if (!json.ok || !items?.length) throw new Error(json.error || 'No se pudo recuperar el lote.')
+      const zip = await buildLotQrZip(items, (done, total) => setQrProgress(`Preparando QR ${done}/${total}…`))
+      downloadQrFile(zip, `kawlink-lote-${items[0].public_code}-qr-vectoriales.zip`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo descargar el lote de QR.')
+    } finally {
+      batchExportLock.current = false
+      setQrProgress('')
       setExportingBatch(false)
     }
   }
@@ -485,7 +514,7 @@ export default function SuperAdminArtifacts() {
           </fieldset>
           {kitPending && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm">Solicitud pendiente: {kitPending.quantity ?? ((kitPending.banks_quantity || 0)+(kitPending.reviews_quantity || 0))} producto(s). Reintenta la misma solicitud para evitar duplicados.</p>}
           <button type="button" disabled={kitBusy || (!kitPending && (!kitProfile || !Number.isInteger(kitBanks) || !Number.isInteger(kitReviews) || kitBanks<0 || kitReviews<0 || kitBanks+kitReviews<1 || kitBanks+kitReviews>25))} onClick={()=>void expandKit()} className="w-full rounded-xl bg-emerald-700 p-3 font-bold text-white disabled:opacity-50">{kitBusy?'Procesando…':kitPending?'Reintentar misma solicitud':'Confirmar ampliación'}</button>
-          {kitResults.length > 0 && <button type="button" disabled={exportingBatch} onClick={() => void downloadBatchExcel(kitResults[0].id)} className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-50">Descargar Excel del lote completo</button>}
+          {kitResults.length > 0 && <div className="flex flex-wrap gap-2"><button type="button" disabled={exportingBatch} onClick={() => void downloadBatchExcel(kitResults[0].id)} className="rounded-xl border px-4 py-2 text-sm font-bold disabled:opacity-50">Descargar Excel del lote completo</button><button type="button" disabled={exportingBatch} onClick={() => void downloadBatchQr(kitResults[0].id)} className="rounded-xl bg-slate-900 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">{qrProgress || 'Descargar QR PDF vectoriales del lote (ZIP)'}</button></div>}
           {kitResults.map(item=><div key={item.id} className="rounded-xl border p-3 break-all"><ArtifactCode code={item.display_code} onOpen={() => void openDetail(item.id)} /> · {destinationLabel(item.destination)}<p className="text-sm">{item.public_url}</p><button type="button" onClick={()=>void copyValue(item.id,item.public_url)} className="text-sm font-bold text-emerald-700">{copied===item.id?'Copiado':'Copiar enlace'}</button></div>)}
         </section>
 
@@ -573,7 +602,8 @@ export default function SuperAdminArtifacts() {
                 <h2 className="mt-1 text-2xl font-black">{batchResults.length} códigos listos</h2>
                 <p className="mt-1 text-xs text-violet-900/70">Descarga el Excel con los tres enlaces permanentes de cada kit.</p>
               </div>
-              <button type="button" disabled={exportingBatch} onClick={() => void downloadBatchExcel(batchResults[0].id)} className="rounded-xl bg-violet-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50">{exportingBatch ? 'Preparando Excel…' : 'Descargar Excel del lote completo'}</button>
+              <button type="button" disabled={exportingBatch} onClick={() => void downloadBatchExcel(batchResults[0].id)} className="rounded-xl bg-violet-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50">{exportingBatch && !qrProgress ? 'Preparando Excel…' : 'Descargar Excel del lote completo'}</button>
+              <button type="button" disabled={exportingBatch} onClick={() => void downloadBatchQr(batchResults[0].id)} className="rounded-xl bg-slate-900 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">{qrProgress || 'Descargar QR PDF vectoriales del lote (ZIP)'}</button>
             </div>
             <div className="mt-5 max-h-[360px] overflow-auto rounded-2xl bg-white">
               <table className="w-full table-fixed text-left text-xs">
@@ -589,9 +619,9 @@ export default function SuperAdminArtifacts() {
             <div><p className="text-xs font-black uppercase tracking-[0.2em] text-slate-400">Inventario</p><h2 className="mt-1 text-2xl font-black">Productos generados</h2><p className="mt-1 text-xs text-slate-400">15 códigos por página para mantener la gestión rápida y ordenada.</p></div>
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <input value={query} onChange={event => setQuery(event.target.value.toUpperCase())} placeholder="Código físico, público, email o slug" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-emerald-400" />
-              <select value={productFilter} onChange={event => setProductFilter(event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold"><option value="">Todos los productos</option>{PRODUCT_TYPES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
+              <select value={productFilter} onChange={event => { setProductFilter(event.target.value); searchInventory(event.target.value) }} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold"><option value="">Todos los productos</option>{PRODUCT_TYPES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
               <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold"><option value="">Todos los estados</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
-              <button onClick={() => { setPage(1); void loadInventory() }} className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-black text-white">Buscar</button>
+              <button onClick={() => searchInventory()} className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-black text-white">Buscar</button>
             </div>
           </div>
 
@@ -624,15 +654,15 @@ export default function SuperAdminArtifacts() {
               </tbody>
             </table>
           </div>
-          {!loadingInventory && filteredArtifacts.length === 0 && <p className="mt-5 text-sm text-slate-500">No hay productos con estos filtros.</p>}
+          {!loadingInventory && total === 0 && <p className="mt-5 text-sm text-slate-500">No hay productos con estos filtros.</p>}
 
-          {!loadingInventory && filteredArtifacts.length > 0 && (
+          {!loadingInventory && total > 0 && (
             <div className="mt-5 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs font-semibold text-slate-400">Mostrando {shownFrom}–{shownTo} de {filteredArtifacts.length} códigos</p>
+              <p className="text-xs font-semibold text-slate-400">Mostrando {shownFrom}–{shownTo} de {total} códigos</p>
               <div className="flex items-center gap-2">
-                <button type="button" disabled={safePage <= 1} onClick={() => setPage(current => Math.max(1, current - 1))} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-600 disabled:opacity-35">← Anterior</button>
+                <button type="button" disabled={safePage <= 1} onClick={() => void loadInventory(safePage - 1)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-600 disabled:opacity-35">← Anterior</button>
                 <span className="min-w-20 text-center text-xs font-black text-slate-600">Página {safePage} de {pageCount}</span>
-                <button type="button" disabled={safePage >= pageCount} onClick={() => setPage(current => Math.min(pageCount, current + 1))} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-600 disabled:opacity-35">Siguiente →</button>
+                <button type="button" disabled={safePage >= pageCount} onClick={() => void loadInventory(safePage + 1)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-600 disabled:opacity-35">Siguiente →</button>
               </div>
             </div>
           )}
@@ -670,7 +700,8 @@ export default function SuperAdminArtifacts() {
               ))}
               <div className="flex flex-wrap gap-2 text-sm font-bold">
                 <button type="button" onClick={() => downloadCodeExcel(selected)} className="rounded-xl border border-slate-300 px-3 py-2">Descargar Excel de este código</button>
-                {selected.kit_bound && <button type="button" disabled={exportingBatch} onClick={() => void downloadBatchExcel(selected.id)} className="rounded-xl bg-violet-700 px-3 py-2 text-white disabled:opacity-50">{exportingBatch ? 'Preparando Excel…' : 'Descargar Excel del lote completo'}</button>}
+                {selected.kit_bound && <button type="button" disabled={exportingBatch} onClick={() => void downloadBatchExcel(selected.id)} className="rounded-xl bg-violet-700 px-3 py-2 text-white disabled:opacity-50">{exportingBatch && !qrProgress ? 'Preparando Excel…' : 'Descargar Excel del lote completo'}</button>}
+                {selected.kit_bound && <button type="button" disabled={exportingBatch} onClick={() => void downloadBatchQr(selected.id)} className="rounded-xl bg-slate-900 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">{qrProgress || 'Descargar QR PDF vectoriales del lote (ZIP)'}</button>}
               </div>
             </section>
 

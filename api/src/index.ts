@@ -1057,9 +1057,19 @@ const SUPERADMIN_ARTIFACT_SELECT = `
 `
 
 app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) => {
-  const limit = Math.min(200, Math.max(1, parseInt(c.req.query('limit') || '100', 10)))
+  const rawLimit = Number(c.req.query('limit') || '100')
+  const rawOffset = Number(c.req.query('offset') || '0')
+  if (!Number.isSafeInteger(rawLimit) || rawLimit < 1 || !Number.isSafeInteger(rawOffset) || rawOffset < 0) {
+    return c.json({ ok: false, error: 'Paginación inválida.' }, 400)
+  }
+  const limit = Math.min(200, rawLimit)
+  const offset = rawOffset
+  const productType = String(c.req.query('product_type') || '').trim()
   const status = String(c.req.query('status') || '').trim().toLowerCase()
   const q = String(c.req.query('q') || '').trim()
+  if (productType && !(ARTIFACT_PRODUCT_TYPES as readonly string[]).includes(productType)) {
+    return c.json({ ok: false, error: 'Tipo de producto inválido.' }, 400)
+  }
   const validStatuses = ['unassigned', 'available', 'activated', 'suspended', 'revoked']
   if (status && !validStatuses.includes(status)) {
     return c.json({ ok: false, error: 'Estado de producto inválido.' }, 400)
@@ -1068,6 +1078,7 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
   const conditions: string[] = []
   const bindings: unknown[] = []
   if (status) { conditions.push('a.status = ?'); bindings.push(status) }
+  if (productType) { conditions.push('a.product_type = ?'); bindings.push(productType) }
   const parsed = parseKitPublicCode(q)
   if (parsed?.destination) {
     conditions.push('a.public_code = ? AND bk.artifact_id IS NOT NULL')
@@ -1079,14 +1090,26 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
   }
   const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : ''
 
-  const rows = await c.env.DB.prepare(
-    SUPERADMIN_ARTIFACT_SELECT + where + ' ORDER BY a.created_at DESC, a.id DESC LIMIT ?'
-  ).bind(...bindings, limit).all()
+  const [rows, matched, stats] = await Promise.all([
+    c.env.DB.prepare(
+      SUPERADMIN_ARTIFACT_SELECT + where + ' ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?'
+    ).bind(...bindings, limit, offset).all(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS total FROM intap_artifacts a
+      LEFT JOIN artifact_display_identifiers di ON di.artifact_id = a.id
+      LEFT JOIN artifact_base_kits bk ON bk.artifact_id = a.id
+      LEFT JOIN users u ON u.id = a.owner_user_id
+      LEFT JOIN profiles p ON p.id = a.profile_id` + where).bind(...bindings).first<{total:number}>(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS total,
+      COUNT(CASE WHEN status IN ('available','unassigned') THEN 1 END) AS available,
+      COUNT(CASE WHEN status = 'activated' THEN 1 END) AS activated,
+      COUNT(CASE WHEN status = 'suspended' THEN 1 END) AS suspended
+      FROM intap_artifacts`).first<{total:number;available:number;activated:number;suspended:number}>(),
+  ])
 
   return c.json({
     ok: true,
-    data: { items: (rows.results || []).map(row => normalizeSuperAdminArtifact(c, row)) },
-  })
+    data: { items: (rows.results || []).map(row => normalizeSuperAdminArtifact(c, row)), total: matched?.total ?? 0, stats, limit, offset },
+  }, 200, { 'Cache-Control': 'no-store' })
 })
 
 app.get('/api/v1/superadmin/artifacts/:id', requireSuperAdmin('viewer'), async (c) => {
