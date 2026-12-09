@@ -20,6 +20,7 @@ const recoveredApp = 'https://7c5703fa.intap-web2.pages.dev'
 const remote = 'https://github.com/pgcsoluciones/intap-link.git'
 const ref = 'refs/heads/feature/kaw-kit-001'
 const appPreview = 'https://app.preview.intaprd.com'
+const webPreview = 'https://preview.intaprd.com'
 const moduleName = 'preview-frontdoor-entry.js'
 const apiPayloadName = 'api-stage-payload.private.json'
 const isVersionId = value => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value || '')
@@ -79,11 +80,12 @@ function findBuild(log) {
 
 async function main() {
   const mode = process.argv[2]
-  const reconcile = mode === '--reconcile-worker'
+  const activate = mode === '--activate-preview'
+  const reconcile = mode === '--reconcile-worker' || activate
   const requestedVersion = reconcile ? process.argv[4] : undefined
   check((reconcile && process.argv.length === 5 && isVersionId(requestedVersion)) ||
     (process.argv.length === 4 && ['--check', '--stage', '--resume-stage', '--resume-worker'].includes(mode)),
-  'Uso: node --input-type=module - MODO RUTA_REPO [VERSION para --reconcile-worker]')
+  'Uso: node --input-type=module - MODO RUTA_REPO [VERSION para reconciliar o activar]')
   const workerOnly = mode === '--resume-worker' || reconcile
   const resume = mode === '--resume-stage' || workerOnly
   check(Number(process.versions.node.split('.')[0]) >= 20, 'Se requiere Node.js 20 o superior.')
@@ -95,6 +97,11 @@ async function main() {
   const git = args => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
   const readReceipt = name => JSON.parse(readFileSync(join(log, name), 'utf8'))
   const save = (name, value) => writeFileSync(join(log, name), JSON.stringify(value, null, 2) + '\n', { flag: 'wx' })
+  if (activate) {
+    check(process.env.KAWLINK_R02_PREVIEW_AUTH === 'AUTORIZO KIT R02 PREVIEW OFICIAL', 'Falta autorización para activar Preview oficial.')
+    check(!existsSync(join(log, 'activation-attempt.json')), 'Ya existe un intento de activación. Revisa tus recibos y el tráfico actual.')
+    check(existsSync(join(log, 'stage-pass.json')), 'Falta el recibo Stage verificado.')
+  }
   const verifyHead = () => check(git(['ls-remote', remote, ref]).split(/\s+/)[0] === candidate, 'Cambió la rama del PR.')
   const attempts = ['pages-attempt.json', 'api-attempt.json'].filter(name => existsSync(join(log, name)))
   verifyHead()
@@ -353,6 +360,45 @@ async function main() {
     check(same(readReceipt('stage-pass.json'), receipt), 'El recibo Stage existente difiere de la verificación actual.')
   } else {
     save('stage-pass.json', receipt)
+  }
+  if (activate) {
+    const config = 'api/wrangler.preview.toml'
+    check(git(['show', candidate + ':' + config]) === readFileSync(join(source, config), 'utf8').trim(),
+      'La configuración Preview del candidato difiere del archivo archivado.')
+    check(existsSync(wrangler), 'Falta Wrangler en el build verificado.')
+    const webAssets = extractAssets(fetchBytes(webPreview, '/').toString('utf8'))
+    check(webAssets.length > 0, 'Faltan referencias de Web Preview oficial.')
+    const webHashes = Object.fromEntries(webAssets.map(path => [path, sha256(fetchBytes(webPreview, path))]))
+    verifyHead()
+    check(activeVersion() === baseline, 'Cambió Preview antes de activar R02.')
+    save('activation-attempt.json', { candidate, staged: uploadedId, rollback: baseline, appOrigin, webOrigin: baselineWeb })
+    console.log('Activando exclusivamente intap-api-preview al 100 %.')
+    const deploy = spawnSync(wrangler, ['versions', 'deploy', uploadedId + '@100%', '--name', worker,
+      '--config', config, '--yes'], { cwd: source, stdio: 'inherit', timeout: 120000 })
+    check(!deploy.error && deploy.status === 0, 'Activación sin confirmar. Revisa el tráfico antes de repetir cualquier operación.')
+    let active
+    for (const delay of [0, 1500, 3000, 5000]) {
+      if (delay) await wait(delay)
+      active = activeVersion()
+      if (active !== baseline) break
+    }
+    check(active === uploadedId, 'Cloudflare no confirma R02 activo al 100 %. Revisa el intento registrado.')
+    for (const path of ['/admin/login', '/superadmin/products']) {
+      check(same(extractAssets(fetchBytes(appPreview, path).toString('utf8')), Object.keys(assets)),
+        'La App oficial no devuelve los bundles de R02 en ' + path + '.')
+    }
+    for (const [path, hash] of Object.entries(assets)) {
+      check(sha256(fetchBytes(appPreview, path)) === hash, 'Hash distinto en App oficial: ' + path)
+    }
+    check(same(extractAssets(fetchBytes(webPreview, '/').toString('utf8')), webAssets),
+      'Cambiaron las referencias de Web Preview oficial.')
+    for (const [path, hash] of Object.entries(webHashes)) {
+      check(sha256(fetchBytes(webPreview, path)) === hash, 'Hash distinto en Web Preview oficial: ' + path)
+    }
+    const activated = { ...receipt, result: 'KAWLINK_KIT_R02_PREVIEW_PASS', active, webAssets: webHashes }
+    save('activation-pass.json', activated)
+    console.log(JSON.stringify(activated, null, 2))
+    return
   }
   console.log(JSON.stringify(receipt, null, 2))
 }
