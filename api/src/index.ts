@@ -1294,6 +1294,20 @@ me.get('/', async (c) => {
 
 // ── Physical artifacts owned by the authenticated user ───────────────────
 
+me.patch('/artifacts/:id/kit-metadata', async (c) => {
+  const userId = c.get('userId') as string
+  const id = c.req.param('id')
+  let body: any
+  try { body = await c.req.json() } catch { return c.json({ok:false,error:'JSON inválido.'},400) }
+  if (!body || typeof body.name !== 'string' || typeof body.location !== 'string' || body.name.trim().length > 120 || body.location.trim().length > 160) return c.json({ok:false,error:'Metadatos inválidos.'},400)
+  const result = await c.env.DB.prepare(
+    `UPDATE artifact_kit_metadata SET name=?, location=?, updated_at=datetime('now')
+      WHERE artifact_id=? AND EXISTS (SELECT 1 FROM intap_artifacts a WHERE a.id=artifact_id AND a.owner_user_id=? AND a.status='activated')`
+  ).bind(body.name.trim(),body.location.trim(),id,userId).run()
+  if (!result.meta.changes) return c.json({ok:false,error:'Producto no disponible.'},404)
+  return c.json({ok:true})
+})
+
 me.get('/artifacts', async (c) => {
   const userId = c.get('userId') as string
   const rows = await c.env.DB.prepare(
