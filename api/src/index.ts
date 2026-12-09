@@ -1362,8 +1362,9 @@ me.patch('/artifacts/:id/kit-metadata', async (c) => {
   try { body = await c.req.json() } catch { return c.json({ok:false,error:'JSON inválido.'},400) }
   if (!body || typeof body.name !== 'string' || typeof body.location !== 'string' || body.name.trim().length > 120 || body.location.trim().length > 160) return c.json({ok:false,error:'Metadatos inválidos.'},400)
   const result = await c.env.DB.prepare(
-    `UPDATE artifact_kit_metadata SET name=?, location=?, updated_at=datetime('now')
-      WHERE artifact_id=? AND EXISTS (SELECT 1 FROM intap_artifacts a WHERE a.id=artifact_id AND a.owner_user_id=? AND a.status='activated' AND (? IS NULL OR a.profile_id=?))`
+    `INSERT INTO artifact_private_metadata(artifact_id,name,location)
+      SELECT a.id,?,? FROM intap_artifacts a WHERE a.id=? AND a.owner_user_id=? AND a.status='activated' AND (? IS NULL OR a.profile_id=?)
+      ON CONFLICT(artifact_id) DO UPDATE SET name=excluded.name,location=excluded.location,updated_at=datetime('now')`
   ).bind(body.name.trim(),body.location.trim(),id,userId,scope,scope).run()
   if (!result.meta.changes) return c.json({ok:false,error:'Producto no disponible.'},404)
   return c.json({ok:true})
@@ -1378,10 +1379,11 @@ me.get('/artifacts', async (c) => {
             a.activated_at, a.created_at, a.updated_at,
             p.slug as profile_slug, p.name as profile_name, di.display_code,
             COALESCE(km.destination,'profile') AS destination,
-            COALESCE(km.name,'') AS name, COALESCE(km.location,'') AS location
+            COALESCE(pm.name,'') AS name, COALESCE(pm.location,'') AS location
        FROM intap_artifacts a
        LEFT JOIN profiles p ON p.id = a.profile_id
        LEFT JOIN artifact_kit_metadata km ON km.artifact_id = a.id
+       LEFT JOIN artifact_private_metadata pm ON pm.artifact_id = a.id
        LEFT JOIN artifact_display_identifiers di ON di.artifact_id = a.id
       WHERE a.owner_user_id = ? AND (? IS NULL OR a.profile_id=?)
       ORDER BY a.created_at DESC`
