@@ -76,3 +76,48 @@ assert db.execute("SELECT name,location FROM artifact_private_metadata WHERE art
 assert db.execute(statement,('New desk','New office','owned','u1',None,None)).rowcount==1
 assert db.execute("SELECT name,location FROM artifact_private_metadata WHERE artifact_id='owned'").fetchone()==('New desk','New office')
 print('KIT actual metadata SQL authority assertions PASS')
+
+# Execute the production expansion SQL against a constrained inventory fixture.
+# This tests SQL atomicity, not Cloudflare transport or HTTP middleware.
+route=worker.split("app.post('/api/v1/superadmin/artifacts/kit-expand'",1)[1].split("app.patch('/api/v1/superadmin/artifacts/:id/profile'",1)[0]
+def actual(prefix):
+    found=re.search(r'prepare\("('+re.escape(prefix)+r'[^"]+)"\)',route)
+    assert found, prefix
+    return found.group(1)
+receipt=actual('INSERT INTO artifact_kit_requests')
+product=actual('INSERT INTO intap_artifacts')
+display=actual('INSERT INTO artifact_display_identifiers')
+metadata=actual('INSERT INTO artifact_kit_metadata')
+inventory=sqlite3.connect(':memory:')
+inventory.execute('PRAGMA foreign_keys=ON')
+inventory.executescript("""
+CREATE TABLE profiles(id TEXT PRIMARY KEY,user_id TEXT,is_active INTEGER);
+CREATE TABLE intap_artifacts(id TEXT PRIMARY KEY,public_code TEXT UNIQUE,product_type TEXT,status TEXT,owner_user_id TEXT,profile_id TEXT,activated_at TEXT,created_at TEXT,updated_at TEXT);
+CREATE TABLE artifact_display_identifiers(artifact_id TEXT PRIMARY KEY REFERENCES intap_artifacts(id),display_code TEXT UNIQUE,product_line TEXT,sequence_number INTEGER,UNIQUE(product_line,sequence_number));
+INSERT INTO profiles VALUES ('p1','u1',1),('p2','u2',0);
+""")
+inventory.executescript(sql)
+def expand(request, rows, profile='p1', owner='u1'):
+    with inventory:
+        inventory.execute(receipt,(request,'fingerprint','[]'))
+        for id,code,seq in rows:
+            inventory.execute(product,(id,code,'keychain',profile,owner))
+            inventory.execute(display,(id,'L'+str(seq),seq))
+            inventory.execute(metadata,(id,'banks'))
+def fails(request,rows,profile='p1',owner='u1'):
+    try:
+        expand(request,rows,profile,owner)
+    except sqlite3.IntegrityError:
+        return
+    raise AssertionError('Expected atomic rejection: '+request)
+expand('first',[('one','code1',1)])
+fails('collision',[('two','code2',2),('three','code3',1)])
+assert inventory.execute("SELECT id FROM intap_artifacts").fetchall()==[('one',)]
+assert inventory.execute("SELECT id FROM artifact_kit_requests").fetchall()==[('first',)]
+fails('first',[('four','code4',4)])
+fails('wrong-owner',[('five','code5',5)],owner='u2')
+fails('inactive',[('six','code6',6)],profile='p2',owner='u2')
+expand('second',[('two','code2',2),('three','code3',3)])
+assert inventory.execute("SELECT count(*) FROM artifact_kit_metadata").fetchone()==(3,)
+assert inventory.execute("SELECT count(*) FROM profiles").fetchone()==(2,)
+print('KIT actual expansion SQL atomicity assertions PASS')
