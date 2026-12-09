@@ -1020,15 +1020,15 @@ app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support')
   const destination = body?.destination
   const productType = body?.product_type
   if (!profileId || !Number.isInteger(quantity) || quantity < 1 || quantity > 25 || !isKitDestination(destination) || !(ARTIFACT_PRODUCT_TYPES as readonly string[]).includes(productType)) return c.json({ok:false,error:'Solicitud inválida.'},400)
-  const profile = await c.env.DB.prepare("SELECT id,user_id FROM profiles WHERE id=? AND is_active=1 AND user_id IS NOT NULL").bind(profileId).first()
-  if (!profile) return c.json({ok:false,error:'Perfil no disponible.'},404)
-  const owner = String(profile.user_id)
-  const fingerprint = JSON.stringify([profileId,owner,quantity,destination,productType])
+  const fingerprint = JSON.stringify([profileId,quantity,destination,productType])
   const previous = await c.env.DB.prepare("SELECT fingerprint,response_json FROM artifact_kit_requests WHERE id=?").bind(requestId).first()
   if (previous) {
     if (previous.fingerprint !== fingerprint) return c.json({ok:false,error:'Solicitud ya utilizada.'},409)
     return c.json({ok:true,data:JSON.parse(String(previous.response_json))},200)
   }
+  const profile = await c.env.DB.prepare("SELECT id,user_id FROM profiles WHERE id=? AND is_active=1 AND user_id IS NOT NULL").bind(profileId).first()
+  if (!profile) return c.json({ok:false,error:'Perfil no disponible.'},404)
+  const owner = String(profile.user_id)
   for (let attempt=0; attempt<3; attempt++) {
   const last = await c.env.DB.prepare("SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line='L'").first()
   const start = Number(last?.last || 0)+1
