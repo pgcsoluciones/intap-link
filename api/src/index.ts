@@ -1047,12 +1047,14 @@ app.patch('/api/v1/superadmin/artifacts/:id/profile', requireSuperAdmin('support
   const profileId = body?.profile_id == null || body.profile_id === '' ? null : String(body.profile_id).trim()
 
   const artifact = await c.env.DB.prepare(
-    'SELECT id, status FROM intap_artifacts WHERE id = ? LIMIT 1'
+    'SELECT a.id, a.status, km.artifact_id AS kit_id FROM intap_artifacts a LEFT JOIN artifact_kit_metadata km ON km.artifact_id=a.id WHERE a.id = ? LIMIT 1'
   ).bind(id).first()
   if (!artifact) return c.json({ ok: false, error: 'Producto no encontrado.' }, 404)
   if (!['activated', 'suspended'].includes(String((artifact as any).status))) {
     return c.json({ ok: false, error: 'El destino solo puede administrarse después de activar el producto.' }, 409)
   }
+
+  if ((artifact as any).kit_id) return c.json({ok:false,error:'El destino de un producto de kit requiere el flujo específico de administración.'},409)
 
   if (profileId) {
     const profile = await c.env.DB.prepare(
