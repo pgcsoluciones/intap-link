@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url'
 const work=mkdtempSync(join(tmpdir(),'kawlink-qr-lot-'))
 try {
  const bundle=join(work,'qr.mjs')
- execFileSync('npx',['--no-install','esbuild','app/src/components/admin/shared/qr-lot-zip.ts','--bundle','--platform=node','--format=esm','--outfile='+bundle],{stdio:'inherit'})
+ execFileSync('npx',['--no-install','esbuild','app/src/components/admin/shared/qr-lot-zip.ts','--bundle','--platform=browser','--format=esm','--outfile='+bundle],{stdio:'inherit'})
  const {buildLotQrZip,lotQrEntries}=await import(pathToFileURL(bundle))
  const url='https://preview.intaprd.com/l/'
  const base={public_code:'ABC2345678',display_code:'L0AE',kit_links:{principal:url+'ABC2345678',banks:url+'bk-ABC2345678',reviews:url+'rs-ABC2345678'}}
