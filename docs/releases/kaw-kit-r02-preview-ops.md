@@ -9,6 +9,7 @@ El runner vive en una rama OPS separada y compila ese candidato desde un archivo
 | --- | --- | --- |
 | `--check` | Lee HEAD de KIT, Worker activo, bindings, proyecto Pages, bundle oficial e intentos locales. | `KAWLINK_KIT_R02_PREFLIGHT_PASS` |
 | `--stage` | Repite las comprobaciones, construye App y Worker, sube App al proyecto `intap-web2` en rama Preview y carga una versión de `intap-api-preview` sin asignarle tráfico. | `stage-pass.json` con SHA, versión preparada, rollback, orígenes y digests. |
+| `--resume-stage` | Verifica el commit archivado y los hashes de un build local terminado. Continúa el Stage si el registro local carece de intentos de subida. | El mismo `stage-pass.json`. |
 
 La carga conserva el origen Web, los recursos de Preview y las configuraciones heredadas del Worker KIT-R01.
 El lote utiliza el esquema ya aplicado. La versión prevista para rollback es
@@ -16,6 +17,7 @@ El lote utiliza el esquema ya aplicado. La versión prevista para rollback es
 
 El agente revisa los recibos, confirma el candidato exacto y prepara la activación oficial como operación aparte.
 Si un upload tiene resultado ambiguo, se reconcilia el intento contra Cloudflare antes de emitir otro comando.
+Las peticiones HTTP del runner usan curl y reportan método, destino y código en caso de fallo. Los reintentos se limitan a las lecturas.
 
 ## QA tras la activación oficial
 
