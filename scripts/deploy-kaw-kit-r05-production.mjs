@@ -99,9 +99,9 @@ async function main(){
  const repo='pgcsoluciones/intap-link';
  if(pre){
   need(git('ls-remote','github','refs/heads/main').split(/\s+/)[0]===BASE,'main remoto cambió');
-  need(git('ls-remote','github','refs/heads/feature/kaw-kit-001').split(/\s+/)[0]===C,'rama candidata cambió');
-  const pr=JSON.parse(run('gh',['pr','view','221','--repo',repo,'--json','state,headRefOid,baseRefName']));
-  need(pr.state==='OPEN'&&pr.headRefOid===C&&pr.baseRefName==='main','PR distinto');
+  need(git('ls-remote','github','refs/heads/feature/kaw-kit-r05-inventory-export').split(/\s+/)[0]===C,'rama candidata cambió');
+  const pr=JSON.parse(run('gh',['pr','view','221','--repo',repo,'--json','state,headRefOid,baseRefName,headRefName']));
+  need(pr.state==='OPEN'&&pr.headRefOid===C&&pr.baseRefName==='main'&&pr.headRefName==='feature/kaw-kit-r05-inventory-export','PR distinto');
   const ci=JSON.parse(run('gh',['run','view','48395469862','--repo',repo,'--json','headSha,conclusion,status']));
   need(ci.headSha===C&&ci.conclusion==='success'&&ci.status==='completed','CI PR no acreditada');
  }else{
