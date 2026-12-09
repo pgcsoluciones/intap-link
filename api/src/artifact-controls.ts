@@ -86,6 +86,9 @@ app.post('/api/v1/me/artifacts/:id/reactivate', requireArtifactOwner, async (c: 
 app.post('/api/v1/me/artifacts/:id/unlink', requireArtifactOwner, async (c: any) => {
   const userId = c.get('userId') as string
   const artifactId = String(c.req.param('id') || '')
+  const scope = await kitOwnerScope(c,userId)
+  if (scope === false) return c.json({ok:false,error:'Perfil no disponible.'},404)
+  if (scope !== null) return c.json({ok:false,error:'La desvinculación requiere administración autorizada.'},409)
   const artifact = await ownedArtifact(c, artifactId, userId)
   if (!artifact) return c.json({ ok: false, error: 'Producto no encontrado.' }, 404)
   const kit = await c.env.DB.prepare('SELECT artifact_id FROM artifact_kit_metadata WHERE artifact_id=?').bind(artifactId).first()

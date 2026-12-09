@@ -136,3 +136,15 @@ assert inventory.execute(update,('p3','legacy-link','u1','p1','p1','p3','u1')).r
 assert inventory.execute(update,('p3','legacy-link','u1','p3','p3','p3','u1')).rowcount==1
 assert inventory.execute(update,('p3','one','u1',None,None,'p3','u1')).rowcount==0
 print('KIT selected-account link-current regression PASS')
+
+# Scoped accounts cannot orphan an artifact by unlinking.
+unlink_route = controls.split(
+    "app.post('/api/v1/me/artifacts/:id/unlink'", 1
+)[1].split(
+    "app.post('/api/v1/me/artifacts/:id/link-current'", 1
+)[0]
+assert 'if (scope !== null)' in unlink_route
+assert unlink_route.index('if (scope !== null)') < unlink_route.index('UPDATE intap_artifacts')
+assert 'artifact_kit_metadata' in unlink_route
+assert 'teamMembership' in unlink_route
+print('KIT scoped unlink protection PASS')
