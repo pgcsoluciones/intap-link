@@ -916,6 +916,8 @@ function normalizeSuperAdminArtifact(c: any, row: any) {
     public_code: row.public_code,
     display_code: row.display_code ?? null,
     product_type: row.product_type,
+    destination: row.destination || 'profile',
+    kit_bound: Number(row.kit_bound) === 1,
     status: row.status,
     owner_user_id: row.owner_user_id ?? null,
     owner_email: row.owner_email ?? null,
@@ -939,6 +941,7 @@ function normalizeSuperAdminArtifact(c: any, row: any) {
 const SUPERADMIN_ARTIFACT_SELECT = `
   SELECT
     a.id, a.public_code, di.display_code, a.product_type, a.status,
+    COALESCE(km.destination,'profile') AS destination, CASE WHEN km.artifact_id IS NULL THEN 0 ELSE 1 END AS kit_bound,
     a.owner_user_id, a.profile_id, a.activated_at, a.created_at, a.updated_at,
     u.email AS owner_email,
     p.slug AS profile_slug, p.name AS profile_name,
@@ -954,6 +957,7 @@ const SUPERADMIN_ARTIFACT_SELECT = `
     cl.claim_at AS claim_at
   FROM intap_artifacts a
   LEFT JOIN artifact_display_identifiers di ON di.artifact_id = a.id
+  LEFT JOIN artifact_kit_metadata km ON km.artifact_id=a.id
   LEFT JOIN users u ON u.id = a.owner_user_id
   LEFT JOIN profiles p ON p.id = a.profile_id
   LEFT JOIN artifact_activation_codes ac
