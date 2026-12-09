@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { apiGet, apiPost, apiPatch } from '../../lib/api'
+import { useProfileQrDownload } from './shared/useProfileQrDownload'
 
 type Artifact = {
   id: string
@@ -20,6 +21,11 @@ type Artifact = {
   public_url: string
   activated_at?: string | null
   created_at?: string | null
+}
+
+function ArtifactQr({item,onFeedback}:{item:Artifact;onFeedback:(message:string)=>void}) {
+  const {qrBusy,previewQr,qrModal}=useProfileQrDownload({targetUrl:item.public_url,filename:'kawlink-'+(item.display_code||item.public_code)+'.png',onFeedback,description:'Este QR contiene el enlace permanente de este dispositivo.',imageAlt:'Código QR del dispositivo '+(item.display_code||item.public_code)})
+  return <><button type="button" disabled={qrBusy||!item.public_url} onClick={()=>void previewQr()} className="mt-3 w-full rounded-xl border p-2 disabled:opacity-50">{qrBusy?'Generando…':'Ver y descargar QR'}</button>{qrModal}</>
 }
 
 function ProductLabel({ type }: { type: string }) {
@@ -145,6 +151,8 @@ export function ArtifactManager() {
                 <button disabled={!!busyId} onClick={()=>setEditing(null)} className="w-full p-2">Cancelar</button>
               </div> : item.status==='activated' && <button className="mt-3 w-full rounded-xl border p-2" onClick={()=>setEditing({id:item.id,name:item.name||'',location:item.location||''})}>Editar nombre y ubicación</button>}
               <button className="mt-3 w-full rounded-xl border p-2" onClick={()=>void navigator.clipboard.writeText(item.public_url).then(()=>setMessage('Enlace copiado.')).catch(()=>setMessage('No se pudo copiar el enlace.'))}>Copiar enlace permanente</button>
+
+              <ArtifactQr item={item} onFeedback={setMessage}/>
 
               {!item.kit_bound && !linked && me?.profile_id && (
                 <button type="button" disabled={busy} onClick={() => void runAction(item, 'link-current')} className="mt-4 w-full rounded-xl bg-slate-950 px-3 py-3 text-sm font-black text-white disabled:opacity-40">Vincular a mi perfil</button>
