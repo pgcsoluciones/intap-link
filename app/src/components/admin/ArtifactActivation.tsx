@@ -118,14 +118,16 @@ export function ArtifactManager() {
       <section className="mx-auto mb-4 w-full max-w-[760px]">{fromAccount && <button type="button" onClick={() => navigate('/admin/free/account')} className="text-sm font-black text-slate-600">← Regresar a Mi cuenta</button>}</section>
       <section className="mx-auto w-full max-w-3xl">
         <Link to="/admin" className="text-xs font-bold text-slate-500">← Volver al panel</Link>
-        <div className="mt-5 mb-7 flex items-end justify-between gap-4"><div><p className="text-[11px] font-black uppercase tracking-[0.22em] text-cyan-600">KAWVO LINK</p><h1 className="mt-2 text-3xl font-black">Mis productos físicos</h1></div><Link to="/admin/artifacts/activate" className="rounded-xl bg-slate-950 px-4 py-3 text-xs font-black text-white">{productCta}</Link></div>
+        <div className="mt-5 mb-7 flex flex-wrap items-end justify-between gap-4"><div><p className="text-[11px] font-black uppercase tracking-[0.22em] text-cyan-600">KAWVO LINK</p><h1 className="mt-2 text-3xl font-black">Mis productos físicos</h1></div><Link to="/admin/artifacts/activate" className="rounded-xl bg-slate-950 px-4 py-3 text-xs font-black text-white">{productCta}</Link></div>
         <p className="mb-5 text-sm leading-6 text-slate-600">Administra los productos vinculados a tu cuenta.</p>
         {me?.profile_id && <a href={'https://wa.me/18097059802?text='+encodeURIComponent('Hola, quiero solicitar una ampliación de mi kit Kawlink para '+(me.slug||'mi presentación')+'.')} target="_blank" rel="noopener noreferrer" className="mb-5 block rounded-xl border border-cyan-200 bg-white p-3 text-center text-sm font-bold text-cyan-800">Solicitar ampliación de kit</a>}
         {message && <p className="mb-4 rounded-xl bg-cyan-50 px-3 py-2 text-sm font-bold text-cyan-700">{message}</p>}
 
         <label className="mb-4 block text-sm font-bold">Filtrar por destino<select className="mt-1 block w-full rounded-xl border p-3" value={destinationFilter} onChange={e=>setDestinationFilter(e.target.value)}><option value="all">Todos</option><option value="profile">Presentación</option><option value="banks">Cuentas bancarias</option><option value="reviews">Reseñas</option></select></label>
+        {!loading && !artifacts.some(item=>destinationFilter==='all'||(item.destination||'profile')===destinationFilter) && <p className="mb-4 rounded-xl border bg-white p-4 text-sm text-slate-600">No hay productos para este destino.</p>}
         {loading ? <p className="text-slate-400">Cargando…</p> : <div className="grid gap-4 sm:grid-cols-2">{artifacts.filter(item=>destinationFilter==='all'||(item.destination||'profile')===destinationFilter).map(item => {
           const suspended = item.status === 'suspended'
+          const revoked = item.status === 'revoked'
           const linked = Boolean(item.profile_id)
           const busy = busyId === item.id
           const principal = item.id === principalId
@@ -135,10 +137,10 @@ export function ArtifactManager() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-xs font-black uppercase tracking-widest text-slate-400"><ProductLabel type={item.product_type} />{principal ? ' · Producto principal' : ''}</p>
-                  <p className="mt-2 font-mono text-lg font-bold">{item.display_code || item.public_code}</p>
+                  <p className="mt-2 break-all font-mono text-lg font-bold">{item.display_code || item.public_code}</p>
                   {addedDate && <p className="mt-1 text-xs font-semibold text-slate-400">Agregado el {addedDate}</p>}
                 </div>
-                <span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wide ${suspended ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>{suspended ? 'Desactivado' : 'Activo'}</span>
+                <span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wide ${suspended ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>{revoked ? 'Revocado' : suspended ? 'Desactivado' : item.status==='activated'?'Activo':'No activado'}</span>
               </div>
 
               <p className="mt-3 text-sm text-slate-500">{item.profile_slug ? `Vinculado a /${item.profile_slug}` : 'Sin perfil vinculado'}</p>
@@ -155,11 +157,11 @@ export function ArtifactManager() {
 
               <ArtifactQr item={item} onFeedback={setMessage}/>
 
-              {!item.kit_bound && !linked && me?.profile_id && (
+              {!item.kit_bound && !linked && !revoked && me?.profile_id && (
                 <button type="button" disabled={busy} onClick={() => void runAction(item, 'link-current')} className="mt-4 w-full rounded-xl bg-slate-950 px-3 py-3 text-sm font-black text-white disabled:opacity-40">Vincular a mi perfil</button>
               )}
 
-              {linked && !suspended && (
+              {linked && item.status==='activated' && (
                 <button type="button" disabled={busy} onClick={() => void runAction(item, 'deactivate')} className="mt-4 w-full rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm font-black text-amber-800 disabled:opacity-40">Desactivar temporalmente</button>
               )}
 
@@ -167,7 +169,7 @@ export function ArtifactManager() {
                 <button type="button" disabled={busy} onClick={() => void runAction(item, 'reactivate')} className="mt-4 w-full rounded-xl bg-slate-950 px-3 py-3 text-sm font-black text-white disabled:opacity-40">Reactivar producto</button>
               )}
 
-              {!item.kit_bound && linked && (
+              {!item.kit_bound && linked && !revoked && (
                 <button type="button" disabled={busy} onClick={() => setConfirmUnlink(item)} className="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-black text-slate-600 disabled:opacity-40">Desvincular del perfil</button>
               )}
 
