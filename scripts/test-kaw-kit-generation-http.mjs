@@ -388,5 +388,25 @@ const missing = await request(`${inventory}?q=rs-${expansionItems[0].public_code
 check(missing,200,'Busqueda RS no inventa enlaces en una ampliacion')
 assert.deepEqual(missing.body.data.items,[])
 
+// KIT: private retrieval is independent of public publication.
+db.prepare("UPDATE intap_artifacts SET owner_user_id='owner',profile_id='profile-1',status='activated' WHERE id=?").run(product.id)
+db.exec("UPDATE profiles SET is_published=0 WHERE id='profile-1'")
+const linksPath='/me/artifacts/kit-links?profile_id=profile-1'
+const inventoryBefore=count('intap_artifacts')
+const kitsBefore=count('artifact_base_kits')
+const privateLinks=await request(linksPath,{},'owner')
+check(privateLinks,200,'Propietario recupera QR antes de publicar')
+assert.equal(privateLinks.body.data.profile_id,'profile-1')
+assert.deepEqual(privateLinks.body.data,{profile_id:'profile-1',...product.kit_links})
+const repeatLinks=await request(linksPath,{},'owner')
+assert.deepEqual(repeatLinks.body,privateLinks.body)
+const foreignLinks=await request(linksPath,{},'admin')
+check(foreignLinks,200,'Otra cuenta no recupera enlaces privados')
+assert.equal(foreignLinks.body.data,null)
+check(await request(linksPath,{},null),401,'Consulta privada requiere sesion')
+assert.equal(count('intap_artifacts'),inventoryBefore)
+assert.equal(count('artifact_base_kits'),kitsBefore)
+console.log('PASS: recuperacion repetida sin mutacion de inventario')
+
 console.log('PASS: GENERACION HTTP KIT COMPLETA')
 db.close()
