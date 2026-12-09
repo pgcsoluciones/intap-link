@@ -1384,7 +1384,7 @@ me.get('/artifacts', async (c) => {
     `SELECT a.id, a.public_code, a.product_type, a.status, a.profile_id,
             a.activated_at, a.created_at, a.updated_at,
             p.slug as profile_slug, p.name as profile_name, di.display_code,
-            COALESCE(km.destination,'profile') AS destination,
+            COALESCE(km.destination,'profile') AS destination, CASE WHEN km.artifact_id IS NULL THEN 0 ELSE 1 END AS kit_bound,
             COALESCE(pm.name,'') AS name, COALESCE(pm.location,'') AS location
        FROM intap_artifacts a
        LEFT JOIN profiles p ON p.id = a.profile_id
@@ -1397,7 +1397,7 @@ me.get('/artifacts', async (c) => {
 
   return c.json({
     ok: true,
-    data: (rows.results as any[]).map(row => ({ ...artifactPublicResponse(c, row), display_code: row.display_code ?? null, destination: row.destination, name: row.name, location: row.location })),
+    data: (rows.results as any[]).map(row => ({ ...artifactPublicResponse(c, row), display_code: row.display_code ?? null, destination: row.destination, kit_bound: Number(row.kit_bound) === 1, name: row.name, location: row.location })),
   })
 })
 
