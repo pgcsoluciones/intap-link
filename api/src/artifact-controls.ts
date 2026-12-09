@@ -82,6 +82,9 @@ app.post('/api/v1/me/artifacts/:id/reactivate', requireArtifactOwner, async (c: 
 })
 
 app.post('/api/v1/me/artifacts/:id/unlink', requireArtifactOwner, async (c: any) => {
+  const kit = await c.env.DB.prepare('SELECT artifact_id FROM artifact_kit_metadata WHERE artifact_id=?').bind(c.req.param('id')).first()
+  if (kit) return c.json({ok:false,error:'Producto de kit: reasignación no permitida por esta ruta.'},409)
+
   const userId = c.get('userId') as string
   const artifactId = String(c.req.param('id') || '')
   const artifact = await ownedArtifact(c, artifactId, userId)
@@ -98,6 +101,9 @@ app.post('/api/v1/me/artifacts/:id/unlink', requireArtifactOwner, async (c: any)
 })
 
 app.post('/api/v1/me/artifacts/:id/link-current', requireArtifactOwner, async (c: any) => {
+  const kit = await c.env.DB.prepare('SELECT artifact_id FROM artifact_kit_metadata WHERE artifact_id=?').bind(c.req.param('id')).first()
+  if (kit) return c.json({ok:false,error:'Producto de kit: reasignación no permitida por esta ruta.'},409)
+
   const userId = c.get('userId') as string
   const artifactId = String(c.req.param('id') || '')
   const artifact = await ownedArtifact(c, artifactId, userId)
