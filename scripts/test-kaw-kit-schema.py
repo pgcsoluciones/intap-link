@@ -33,3 +33,27 @@ assert db.execute("SELECT count(*) FROM artifact_private_metadata").fetchone()==
 db.execute("DELETE FROM intap_artifacts WHERE id='a'")
 assert db.execute("SELECT count(*) FROM artifact_kit_metadata").fetchone()==(0,)
 print('KIT schema assertions PASS')
+
+# Model the atomic inventory batch: a duplicate sequence must roll back
+# the receipt and every product in that request.
+db.execute("CREATE TABLE display_test(artifact_id TEXT PRIMARY KEY REFERENCES intap_artifacts(id), sequence_number INTEGER UNIQUE)")
+db.execute("INSERT INTO intap_artifacts VALUES ('existing')")
+db.execute("INSERT INTO display_test VALUES ('existing',1)")
+db.commit()
+try:
+    with db:
+        db.execute("INSERT INTO artifact_kit_requests(id,fingerprint,response_json) VALUES ('collision','f','[]')")
+        db.execute("INSERT INTO intap_artifacts VALUES ('new')")
+        db.execute("INSERT INTO display_test VALUES ('new',1)")
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError('Expected inventory conflict')
+assert db.execute("SELECT count(*) FROM intap_artifacts WHERE id='new'").fetchone()==(0,)
+assert db.execute("SELECT count(*) FROM artifact_kit_requests WHERE id='collision'").fetchone()==(0,)
+with db:
+    db.execute("INSERT INTO artifact_kit_requests(id,fingerprint,response_json) VALUES ('collision','f','[]')")
+    db.execute("INSERT INTO intap_artifacts VALUES ('new')")
+    db.execute("INSERT INTO display_test VALUES ('new',2)")
+assert db.execute("SELECT sequence_number FROM display_test WHERE artifact_id='new'").fetchone()==(2,)
+print('KIT atomic conflict model PASS')
