@@ -1351,7 +1351,7 @@ me.get('/', async (c) => {
 
 // ── Physical artifacts owned by the authenticated user ───────────────────
 
-async function kitOwnerScope(c: any, userId: string): Promise<string | null | false> {
+export async function kitOwnerScope(c: any, userId: string): Promise<string | null | false> {
   const user = await c.env.DB.prepare('SELECT email FROM users WHERE id=?').bind(userId).first()
   if (String(user?.email || '').trim().toLowerCase() !== 'intapcard@gmail.com') return null
   const active = await readIntapSelection(c)
