@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { apiGet, apiPost } from '../../lib/api'
+import { apiGet, apiPost, apiPatch } from '../../lib/api'
 
 type Artifact = {
   id: string
+  display_code?: string | null
+  destination?: 'profile' | 'banks' | 'reviews'
+  name?: string
+  location?: string
   public_code: string
   product_type: string
   status: string
@@ -48,6 +52,18 @@ export function ArtifactManager() {
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
   const [busyId, setBusyId] = useState('')
+  const [destinationFilter,setDestinationFilter] = useState('all')
+  const [editing,setEditing] = useState<{id:string;name:string;location:string}|null>(null)
+  async function saveMetadata() {
+    if (!editing || busyId) return
+    setBusyId(editing.id)
+    try {
+      const result:any = await apiPatch(`/me/artifacts/${editing.id}/kit-metadata`,{name:editing.name,location:editing.location})
+      if (!result.ok) throw new Error(result.error || 'No se pudo guardar.')
+      setEditing(null); setMessage('Datos privados guardados.'); await refresh()
+    } catch(e) { setMessage(e instanceof Error ? e.message : 'No se pudo guardar.') }
+    finally { setBusyId('') }
+  }
   const [confirmUnlink, setConfirmUnlink] = useState<Artifact | null>(null)
 
   const refresh = () => Promise.all([apiGet('/me'), apiGet('/me/artifacts')])
@@ -97,7 +113,8 @@ export function ArtifactManager() {
         <p className="mb-5 text-sm leading-6 text-slate-600">Administra los productos vinculados a tu cuenta.</p>
         {message && <p className="mb-4 rounded-xl bg-cyan-50 px-3 py-2 text-sm font-bold text-cyan-700">{message}</p>}
 
-        {loading ? <p className="text-slate-400">Cargando…</p> : <div className="grid gap-4 sm:grid-cols-2">{artifacts.map(item => {
+        <label className="mb-4 block text-sm font-bold">Filtrar por destino<select className="mt-1 block w-full rounded-xl border p-3" value={destinationFilter} onChange={e=>setDestinationFilter(e.target.value)}><option value="all">Todos</option><option value="profile">Presentación</option><option value="banks">Cuentas bancarias</option><option value="reviews">Reseñas</option></select></label>
+        {loading ? <p className="text-slate-400">Cargando…</p> : <div className="grid gap-4 sm:grid-cols-2">{artifacts.filter(item=>destinationFilter==='all'||(item.destination||'profile')===destinationFilter).map(item => {
           const suspended = item.status === 'suspended'
           const linked = Boolean(item.profile_id)
           const busy = busyId === item.id
@@ -108,13 +125,23 @@ export function ArtifactManager() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-xs font-black uppercase tracking-widest text-slate-400"><ProductLabel type={item.product_type} />{principal ? ' · Producto principal' : ''}</p>
-                  <p className="mt-2 font-mono text-lg font-bold">{item.public_code}</p>
+                  <p className="mt-2 font-mono text-lg font-bold">{item.display_code || item.public_code}</p>
                   {addedDate && <p className="mt-1 text-xs font-semibold text-slate-400">Agregado el {addedDate}</p>}
                 </div>
                 <span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wide ${suspended ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>{suspended ? 'Desactivado' : 'Activo'}</span>
               </div>
 
               <p className="mt-3 text-sm text-slate-500">{item.profile_slug ? `Vinculado a /${item.profile_slug}` : 'Sin perfil vinculado'}</p>
+
+              <p className="mt-2 text-sm font-bold">Destino: {item.destination==='banks'?'Cuentas bancarias':item.destination==='reviews'?'Reseñas':'Presentación'}</p>
+              <p className="mt-2 break-words text-sm">{item.name || 'Sin nombre'}{item.location ? ' · '+item.location : ''}</p>
+              {editing?.id===item.id ? <div className="mt-3 space-y-2">
+                <label className="block text-sm">Nombre privado<input className="block w-full rounded-xl border p-2" maxLength={120} value={editing.name} onChange={e=>setEditing({...editing,name:e.target.value})}/></label>
+                <label className="block text-sm">Ubicación privada<input className="block w-full rounded-xl border p-2" maxLength={160} value={editing.location} onChange={e=>setEditing({...editing,location:e.target.value})}/></label>
+                <button disabled={!!busyId} onClick={()=>void saveMetadata()} className="w-full rounded-xl bg-slate-950 p-2 text-white">Guardar</button>
+                <button disabled={!!busyId} onClick={()=>setEditing(null)} className="w-full p-2">Cancelar</button>
+              </div> : item.status==='activated' && <button className="mt-3 w-full rounded-xl border p-2" onClick={()=>setEditing({id:item.id,name:item.name||'',location:item.location||''})}>Editar nombre y ubicación</button>}
+              <button className="mt-3 w-full rounded-xl border p-2" onClick={()=>void navigator.clipboard.writeText(item.public_url).then(()=>setMessage('Enlace copiado.')).catch(()=>setMessage('No se pudo copiar el enlace.'))}>Copiar enlace permanente</button>
 
               {!linked && me?.profile_id && (
                 <button type="button" disabled={busy} onClick={() => void runAction(item, 'link-current')} className="mt-4 w-full rounded-xl bg-slate-950 px-3 py-3 text-sm font-black text-white disabled:opacity-40">Vincular a mi perfil</button>
