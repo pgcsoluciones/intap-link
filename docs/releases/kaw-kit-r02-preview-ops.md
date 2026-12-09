@@ -20,6 +20,9 @@ El agente revisa los recibos, confirma el candidato exacto y prepara la activaci
 Si un upload tiene resultado ambiguo, se reconcilia el intento contra Cloudflare antes de emitir otro comando.
 Las peticiones HTTP del runner usan curl y reportan método, destino y código en caso de fallo. Los reintentos se limitan a las lecturas.
 La reconciliación de Pages usa el listado estándar del proyecto y el parámetro `page` para continuar cuando el origen inmutable está en otra página.
+La versión del Worker se carga con la solicitud JSON de R01-06D3 a `/workers/workers/intap-api-preview/versions?deploy=false`.
+El cuerpo incluye el módulo en base64, el origen inmutable App y los 38 bindings heredados de KIT-R01.
+El recibo de intento registra el SHA-256 del cuerpo enviado.
 
 ## QA tras la activación oficial
 

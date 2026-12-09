@@ -20,6 +20,7 @@ const remote = 'https://github.com/pgcsoluciones/intap-link.git'
 const ref = 'refs/heads/feature/kaw-kit-001'
 const appPreview = 'https://app.preview.intaprd.com'
 const moduleName = 'preview-frontdoor-entry.js'
+const apiPayloadName = 'api-stage-payload.private.json'
 const check = (value, message) => { if (!value) throw new Error(message) }
 const sha256 = value => createHash('sha256').update(value).digest('hex')
 
@@ -39,8 +40,7 @@ function request(url, { token, upload } = {}) {
     '--write-out', '\n%{http_code}']
   if (!upload) args.push('--retry', '1', '--retry-delay', '1', '--retry-max-time', '45')
   if (token) args.push('--config', '-')
-  if (upload) args.push('--form', 'metadata=<api-metadata.json',
-    '--form', moduleName + '=@' + moduleName + ';type=application/javascript+module')
+  if (upload) args.push('--header', 'Content-Type: application/json', '--data-binary', '@' + apiPayloadName)
   args.push('--url', target.href)
   // Pass the credential through stdin, outside the command line and receipts.
   const result = spawnSync('curl', args, {
@@ -179,7 +179,8 @@ async function main() {
       '--bundle', '--platform=browser', '--format=esm', '--target=es2022', '--external:cloudflare:*',
       '--outfile=' + modulePath])
   }
-  const moduleSha256 = sha256(readFileSync(modulePath))
+  const moduleBytes = readFileSync(modulePath)
+  const moduleSha256 = sha256(moduleBytes)
   const html = readFileSync(join(source, 'app', 'dist', 'index.html'), 'utf8')
   const assets = Object.fromEntries(extractAssets(html).map(path => [
     path, sha256(readFileSync(join(source, 'app', 'dist', path.slice(1)))),
@@ -240,20 +241,27 @@ async function main() {
 
   verifyHead()
   check(activeVersion() === baseline, 'Cambió Preview antes de subir la versión del Worker.')
-  const metadata = {
+  const payload = {
     main_module: moduleName,
+    modules: [{
+      name: moduleName,
+      content_type: 'application/javascript+module',
+      content_base64: moduleBytes.toString('base64'),
+    }],
     bindings: previous.bindings.map(binding => binding.name === 'APP_PAGES_ORIGIN'
       ? { name: binding.name, type: 'plain_text', text: appOrigin }
       : { name: binding.name, type: 'inherit', version_id: baseline }),
     annotations: { 'workers/tag': candidate, 'workers/message': 'KAWLINK KIT-R02 Preview stage' },
+    compatibility_flags: previous.compatibility_flags || [],
   }
   for (const key of settings) {
-    if (previous[key] !== undefined && previous[key] !== null) metadata[key] = previous[key]
+    if (key !== 'compatibility_flags' && previous[key] !== undefined) payload[key] = previous[key]
   }
-  writeFileSync(join(build, 'api-metadata.json'), JSON.stringify(metadata), { flag: 'wx' })
+  const requestBody = JSON.stringify(payload)
+  writeFileSync(join(build, apiPayloadName), requestBody, { flag: 'wx', mode: 0o600 })
   console.log('Subiendo versión del Worker para preparar Preview.')
-  save('api-attempt.json', { candidate, baseline, appOrigin, moduleSha256 })
-  const uploaded = api(versionsPath + '?deploy=false&bindings_inherit=strict', build)
+  save('api-attempt.json', { candidate, baseline, appOrigin, moduleSha256, payloadSha256: sha256(requestBody) })
+  const uploaded = api(versionsPath + '?deploy=false', build)
   check(/^[a-f0-9-]{36}$/i.test(uploaded?.id || '') && uploaded.id !== baseline, 'Subida API sin identificador nuevo.')
   save('api-upload.json', { candidate, staged: uploaded.id, baseline })
   const staged = version(uploaded.id)
