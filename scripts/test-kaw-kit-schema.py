@@ -121,3 +121,18 @@ expand('second',[('two','code2',2),('three','code3',3)])
 assert inventory.execute("SELECT count(*) FROM artifact_kit_metadata").fetchone()==(3,)
 assert inventory.execute("SELECT count(*) FROM profiles").fetchone()==(2,)
 print('KIT actual expansion SQL atomicity assertions PASS')
+
+# Regression: the legacy link-current route must use the selected account.
+controls=Path('api/src/artifact-controls.ts').read_text()
+link=controls.split("app.post('/api/v1/me/artifacts/:id/link-current'",1)[1]
+select=re.search(r'`(SELECT id, slug FROM profiles[^\x60]+)`',link).group(1)
+update=re.search(r'`(UPDATE intap_artifacts SET profile_id=\?[^\x60]+)`',link).group(1)
+inventory.execute('ALTER TABLE profiles ADD COLUMN slug TEXT')
+inventory.execute("INSERT INTO profiles(id,user_id,is_active,slug) VALUES ('p3','u1',1,'selected')")
+inventory.execute("INSERT INTO intap_artifacts(id,public_code,owner_user_id,profile_id,status) VALUES ('legacy-link','legacy-code','u1','p3','suspended')")
+assert inventory.execute(select,('u1','p3','p3')).fetchone()==('p3','selected')
+assert inventory.execute(select,('u1','p2','p2')).fetchone() is None
+assert inventory.execute(update,('p3','legacy-link','u1','p1','p1','p3','u1')).rowcount==0
+assert inventory.execute(update,('p3','legacy-link','u1','p3','p3','p3','u1')).rowcount==1
+assert inventory.execute(update,('p3','one','u1',None,None,'p3','u1')).rowcount==0
+print('KIT selected-account link-current regression PASS')
