@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 // KIT-R02. Stage uploads are separate from official Preview activation.
-// Run the exact OPS revision via node --input-type=module - --check|--stage|--resume-stage REPO.
+// Run the exact OPS revision via node --input-type=module - MODE REPO.
 const candidate = 'a7b182b0e12b98cc0d514435f46c29fe23d9e2b0'
 const tree = 'c7192c86e1eaa85fe606fe6d366f91c74a04ec89'
 const baseline = '64257f2f-8a89-4b20-95ef-66de9c0675cf'
@@ -15,6 +15,7 @@ const account = 'adf4d5ebb625fed2c32e38cef57a6319'
 const worker = 'intap-api-preview'
 const database = 'e9f46214-623f-48da-af13-74198e12b222'
 const branch = 'kaw-kit-r02-a7b182b0'
+const recoveredApp = 'https://7c5703fa.intap-web2.pages.dev'
 const remote = 'https://github.com/pgcsoluciones/intap-link.git'
 const ref = 'refs/heads/feature/kaw-kit-001'
 const appPreview = 'https://app.preview.intaprd.com'
@@ -76,9 +77,10 @@ function findBuild(log) {
 
 async function main() {
   const mode = process.argv[2]
-  check(process.argv.length === 4 && ['--check', '--stage', '--resume-stage'].includes(mode),
-    'Uso: node --input-type=module - --check|--stage|--resume-stage RUTA_REPO')
-  const resume = mode === '--resume-stage'
+  check(process.argv.length === 4 && ['--check', '--stage', '--resume-stage', '--resume-worker'].includes(mode),
+    'Uso: node --input-type=module - --check|--stage|--resume-stage|--resume-worker RUTA_REPO')
+  const workerOnly = mode === '--resume-worker'
+  const resume = mode === '--resume-stage' || workerOnly
   check(Number(process.versions.node.split('.')[0]) >= 20, 'Se requiere Node.js 20 o superior.')
   process.umask(0o077)
   process.env.WRANGLER_SEND_METRICS = 'false'
@@ -86,12 +88,19 @@ async function main() {
   const repo = resolve(process.argv[3])
   const log = join(homedir(), 'intap-release-logs', 'kawlink-kit-r02-' + candidate)
   const git = args => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
+  const readReceipt = name => JSON.parse(readFileSync(join(log, name), 'utf8'))
   const save = (name, value) => writeFileSync(join(log, name), JSON.stringify(value, null, 2) + '\n', { flag: 'wx' })
   const verifyHead = () => check(git(['ls-remote', remote, ref]).split(/\s+/)[0] === candidate, 'Cambió la rama del PR.')
   const attempts = ['pages-attempt.json', 'api-attempt.json'].filter(name => existsSync(join(log, name)))
   verifyHead()
   const extractAssets = body => [...new Set(body.match(/\/assets\/index-[A-Za-z0-9_-]+\.(?:js|css)\b/g) || [])].sort()
-  if (mode !== '--check') {
+  if (workerOnly) {
+    const apiReceipts = ['api-attempt.json', 'api-upload.json', 'stage-pass.json']
+    check(!apiReceipts.some(name => existsSync(join(log, name))),
+      'Ya existe un intento o recibo del Worker. Revisa ' + log + ' antes de continuar.')
+    check(existsSync(join(log, 'pages-stage.json')) && attempts.includes('pages-attempt.json'),
+      'Faltan los recibos de la App ya subida.')
+  } else if (mode !== '--check') {
     check(attempts.length === 0, 'Ya existe un intento en Cloudflare. Revisa ' + log + ' antes de volver a ejecutar.')
   }
 
@@ -182,23 +191,41 @@ async function main() {
   } else {
     writeFileSync(buildReceipt, JSON.stringify(local, null, 2) + '\n', { flag: 'wx' })
   }
-  check(existsSync(wrangler), 'Falta Wrangler en el build local.')
-  verifyHead()
-  check(activeVersion() === baseline, 'Cambió Preview antes de subir Pages.')
-
-  console.log('Subiendo App al proyecto Pages de Preview.')
-  save('pages-attempt.json', { candidate, branch })
-  const pagesUpload = spawnSync(wrangler, ['pages', 'deploy', 'app/dist', '--project-name', 'intap-web2',
-    '--branch', branch, '--commit-hash', candidate, '--commit-dirty=true'],
-  { cwd: source, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300000 })
-  const pagesLog = (pagesUpload.stdout || '') + '\n' + (pagesUpload.stderr || '')
-  writeFileSync(join(log, 'pages-upload.private.log'), pagesLog, { flag: 'wx' })
-  check(!pagesUpload.error && pagesUpload.status === 0, 'Subida Pages sin confirmar. Revisa el intento en Cloudflare.')
-  const appOrigin = pagesLog.match(/https:\/\/[a-f0-9]{8}\.intap-web2\.pages\.dev\b/)?.[0]
-  check(appOrigin, 'Falta la URL inmutable de Pages. Revisa el intento en Cloudflare.')
-  save('pages-stage.json', { candidate, appOrigin, assets })
-  check(same(extractAssets(fetchBytes(appOrigin, '/admin/login').toString('utf8')), Object.keys(assets)),
-    'Las referencias del App Preview no corresponden al build.')
+  let appOrigin
+  if (workerOnly) {
+    check(same(readReceipt('pages-attempt.json'), { candidate, branch }),
+      'El intento de Pages corresponde a otra rama o candidato.')
+    check(same(readReceipt('pages-stage.json'), { candidate, appOrigin: recoveredApp, assets }),
+      'El recibo de Pages no coincide con el origen y los hashes esperados.')
+    const deployments = api('/pages/projects/intap-web2/deployments?env=preview&per_page=50')
+    check(Array.isArray(deployments), 'Lista de deployments de Pages inválida.')
+    const recorded = deployments.find(deployment => deployment.url?.replace(/\/$/, '') === recoveredApp)
+    const trigger = recorded?.deployment_trigger?.metadata
+    check(recorded?.environment === 'preview' && recorded.latest_stage?.status === 'success' &&
+      trigger?.branch === branch && trigger.commit_hash === candidate,
+    'Cloudflare no confirma el deployment Pages de Preview para este candidato.')
+    appOrigin = recoveredApp
+  } else {
+    check(existsSync(wrangler), 'Falta Wrangler en el build local.')
+    verifyHead()
+    check(activeVersion() === baseline, 'Cambió Preview antes de subir Pages.')
+    console.log('Subiendo App al proyecto Pages de Preview.')
+    save('pages-attempt.json', { candidate, branch })
+    const pagesUpload = spawnSync(wrangler, ['pages', 'deploy', 'app/dist', '--project-name', 'intap-web2',
+      '--branch', branch, '--commit-hash', candidate, '--commit-dirty=true'],
+    { cwd: source, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300000 })
+    const pagesLog = (pagesUpload.stdout || '') + '\n' + (pagesUpload.stderr || '')
+    writeFileSync(join(log, 'pages-upload.private.log'), pagesLog, { flag: 'wx' })
+    check(!pagesUpload.error && pagesUpload.status === 0, 'Subida Pages sin confirmar. Revisa el intento en Cloudflare.')
+    appOrigin = pagesLog.match(/https:\/\/[a-f0-9]{8}\.intap-web2\.pages\.dev\b/)?.[0]
+    check(appOrigin, 'Falta la URL inmutable de Pages. Revisa el intento en Cloudflare.')
+    save('pages-stage.json', { candidate, appOrigin, assets })
+  }
+  const routes = workerOnly ? ['/admin/login', '/superadmin/products'] : ['/admin/login']
+  for (const path of routes) {
+    check(same(extractAssets(fetchBytes(appOrigin, path).toString('utf8')), Object.keys(assets)),
+      'Las referencias del App Preview no corresponden al build en ' + path + '.')
+  }
   for (const [asset, expected] of Object.entries(assets)) {
     check(sha256(fetchBytes(appOrigin, asset)) === expected, 'Bytes inesperados de App Pages: ' + asset)
   }

@@ -10,6 +10,7 @@ El runner vive en una rama OPS separada y compila ese candidato desde un archivo
 | `--check` | Lee HEAD de KIT, Worker activo, bindings, proyecto Pages, bundle oficial e intentos locales. | `KAWLINK_KIT_R02_PREFLIGHT_PASS` |
 | `--stage` | Repite las comprobaciones, construye App y Worker, sube App al proyecto `intap-web2` en rama Preview y carga una versión de `intap-api-preview` sin asignarle tráfico. | `stage-pass.json` con SHA, versión preparada, rollback, orígenes y digests. |
 | `--resume-stage` | Verifica el commit archivado y los hashes de un build local terminado. Continúa el Stage si el registro local carece de intentos de subida. | El mismo `stage-pass.json`. |
+| `--resume-worker` | Valida el deployment de App `7c5703fa` con los recibos de la Mac, el registro de Pages, las rutas de acceso e inventario y los hashes. Sube únicamente la versión del Worker si todavía no hay un intento registrado. | El mismo `stage-pass.json`. |
 
 La carga conserva el origen Web, los recursos de Preview y las configuraciones heredadas del Worker KIT-R01.
 El lote utiliza el esquema ya aplicado. La versión prevista para rollback es
