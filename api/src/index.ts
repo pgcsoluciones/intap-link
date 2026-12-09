@@ -1552,7 +1552,6 @@ me.get('/artifacts/kit-links', async (c) => {
         AND p.user_id=?
         AND a.status='activated'
         AND p.is_active=1
-        AND p.is_published=1
         AND (? IS NULL OR a.profile_id=?)
         AND (?='' OR a.profile_id=?)
       ORDER BY a.created_at ASC,a.id ASC
