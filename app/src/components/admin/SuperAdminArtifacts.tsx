@@ -115,19 +115,22 @@ export default function SuperAdminArtifacts() {
   const [kitQuantity, setKitQuantity] = useState(1)
   const [kitType, setKitType] = useState<ProductType>('keychain')
   const [kitBusy, setKitBusy] = useState(false)
-  const [kitPending, setKitPending] = useState<{request_id:string;profile_id:string;quantity:number;destination:string;product_type:ProductType}|null>(null)
+  const [kitPending, setKitPending] = useState<{request_id:string;profile_id:string;quantity:number;destination:string;product_type:ProductType}|null>(() => {
+    try { return JSON.parse(sessionStorage.getItem('kawlink-kit-pending-v1') || 'null') } catch { return null }
+  })
   const [kitResults, setKitResults] = useState<Array<{id:string;public_code:string;display_code:string;public_url:string;destination:string}>>([])
   async function expandKit() {
     if (kitBusy) return
     if (!kitPending && (!kitProfile || !Number.isInteger(kitQuantity) || kitQuantity<1 || kitQuantity>25)) return
     if (!kitPending && !window.confirm('¿Asignar estos productos a la presentación seleccionada?')) return
     const payload = kitPending || {request_id:crypto.randomUUID(),profile_id:kitProfile,quantity:kitQuantity,destination:kitDestination,product_type:kitType}
+    try { sessionStorage.setItem('kawlink-kit-pending-v1',JSON.stringify(payload)) } catch { setError('No se pudo guardar la solicitud de forma segura. No se enviaron productos.'); return }
     setKitPending(payload)
     setKitBusy(true); setError(''); setMessage('')
     try {
       const json:any = await apiPost('/superadmin/artifacts/kit-expand',payload)
       if (!json?.ok || !Array.isArray(json.data)) throw new Error(json?.error || 'No se pudo confirmar la ampliación.')
-      setKitResults(json.data); setKitPending(null)
+      setKitResults(json.data); sessionStorage.removeItem('kawlink-kit-pending-v1'); setKitPending(null)
       setMessage('Ampliación confirmada. Los enlaces físicos son permanentes.')
       await loadInventory()
     } catch(err) { setError((err instanceof Error ? err.message : 'Resultado no confirmado.')+' Reintenta la misma solicitud para evitar duplicados.') }
@@ -397,7 +400,8 @@ export default function SuperAdminArtifacts() {
             <label className="text-sm">Producto<select className="block w-full rounded-xl border p-3" value={kitType} onChange={e=>setKitType(e.target.value as ProductType)}>{PRODUCT_TYPES.map(p=><option key={p.value} value={p.value}>{p.label}</option>)}</select></label>
             <label className="text-sm">Cantidad (1–25)<input className="block w-full rounded-xl border p-3" type="number" min={1} max={25} value={kitQuantity} onChange={e=>setKitQuantity(Number(e.target.value))}/></label>
           </fieldset>
-          <button type="button" disabled={kitBusy || !kitProfile} onClick={()=>void expandKit()} className="w-full rounded-xl bg-emerald-700 p-3 font-bold text-white disabled:opacity-50">{kitBusy?'Procesando…':kitPending?'Reintentar misma solicitud':'Confirmar ampliación'}</button>
+          {kitPending && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm">Solicitud pendiente: {kitPending.quantity} producto(s), destino {kitPending.destination}, presentación {profiles.find(p=>p.id===kitPending.profile_id)?.slug || kitPending.profile_id}. Reintenta sin generar una solicitud nueva.</p>}
+          <button type="button" disabled={kitBusy || (!kitPending && !kitProfile)} onClick={()=>void expandKit()} className="w-full rounded-xl bg-emerald-700 p-3 font-bold text-white disabled:opacity-50">{kitBusy?'Procesando…':kitPending?'Reintentar misma solicitud':'Confirmar ampliación'}</button>
           {kitResults.map(item=><div key={item.id} className="rounded-xl border p-3 break-all"><strong>{item.display_code}</strong> · {item.destination}<p className="text-sm">{item.public_url}</p><button type="button" onClick={()=>void copyValue(item.id,item.public_url)} className="text-sm font-bold text-emerald-700">{copied===item.id?'Copiado':'Copiar enlace'}</button></div>)}
         </section>
 
