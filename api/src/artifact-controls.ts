@@ -1,4 +1,4 @@
-import app from './index'
+import app, { kitOwnerScope } from './index'
 import { cookieNames } from './lib/cookies'
 
 async function sha256Hex(input: string): Promise<string> {
@@ -27,10 +27,12 @@ async function requireArtifactOwner(c: any, next: any) {
 }
 
 async function ownedArtifact(c: any, artifactId: string, userId: string) {
+  const scope = await kitOwnerScope(c,userId)
+  if (scope === false) return null
   return c.env.DB.prepare(
     `SELECT id, public_code, product_type, status, profile_id
-       FROM intap_artifacts WHERE id = ? AND owner_user_id = ? LIMIT 1`,
-  ).bind(artifactId, userId).first()
+       FROM intap_artifacts WHERE id = ? AND owner_user_id = ? AND (? IS NULL OR profile_id=?) LIMIT 1`,
+  ).bind(artifactId, userId,scope,scope).first()
 }
 
 async function teamMembership(c: any, artifactId: string, userId: string) {
