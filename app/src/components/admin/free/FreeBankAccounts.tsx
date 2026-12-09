@@ -301,10 +301,11 @@ export default function FreeBankAccounts() {
 
         {message && <p className={`mt-4 rounded-2xl border px-4 py-3 text-sm font-black shadow-sm ${message.startsWith('✓') ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>{message}</p>}
 
-          {enabled && accounts.length>0 && bankUrl && (
+          {bankUrl && (
             <section className="mt-5 rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm">
               <h2 className="text-lg font-black">Enlace permanente BK</h2>
               <p className="mt-2 text-sm text-slate-600">Comparte tus cuentas bancarias sin cambiar el QR cuando edites tu presentación.</p>
+              {(!enabled || accounts.length===0) && <p className="mt-2 text-sm text-amber-800">Puedes descargar tu QR ahora. Para mostrar tus cuentas a los visitantes, agrega una cuenta y activa la sección.</p>}
               <input readOnly value={bankUrl} className="mt-3 w-full min-w-0 rounded-xl border p-3 text-sm"/>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 <button type="button" onClick={()=>void copyBankLink()} className="rounded-xl border p-3 text-sm font-bold">Copiar enlace</button>
