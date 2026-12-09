@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 
 // KIT-R02. Stage uploads are separate from official Preview activation.
 // Run the exact OPS revision via node --input-type=module - MODE REPO.
@@ -21,6 +22,7 @@ const ref = 'refs/heads/feature/kaw-kit-001'
 const appPreview = 'https://app.preview.intaprd.com'
 const moduleName = 'preview-frontdoor-entry.js'
 const apiPayloadName = 'api-stage-payload.private.json'
+const isVersionId = value => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value || '')
 const check = (value, message) => { if (!value) throw new Error(message) }
 const sha256 = value => createHash('sha256').update(value).digest('hex')
 
@@ -77,9 +79,12 @@ function findBuild(log) {
 
 async function main() {
   const mode = process.argv[2]
-  check(process.argv.length === 4 && ['--check', '--stage', '--resume-stage', '--resume-worker'].includes(mode),
-    'Uso: node --input-type=module - --check|--stage|--resume-stage|--resume-worker RUTA_REPO')
-  const workerOnly = mode === '--resume-worker'
+  const reconcile = mode === '--reconcile-worker'
+  const requestedVersion = reconcile ? process.argv[4] : undefined
+  check((reconcile && process.argv.length === 5 && isVersionId(requestedVersion)) ||
+    (process.argv.length === 4 && ['--check', '--stage', '--resume-stage', '--resume-worker'].includes(mode)),
+  'Uso: node --input-type=module - MODO RUTA_REPO [VERSION para --reconcile-worker]')
+  const workerOnly = mode === '--resume-worker' || reconcile
   const resume = mode === '--resume-stage' || workerOnly
   check(Number(process.versions.node.split('.')[0]) >= 20, 'Se requiere Node.js 20 o superior.')
   process.umask(0o077)
@@ -96,8 +101,15 @@ async function main() {
   const extractAssets = body => [...new Set(body.match(/\/assets\/index-[A-Za-z0-9_-]+\.(?:js|css)\b/g) || [])].sort()
   if (workerOnly) {
     const apiReceipts = ['api-attempt.json', 'api-upload.json', 'stage-pass.json']
-    check(!apiReceipts.some(name => existsSync(join(log, name))),
-      'Ya existe un intento o recibo del Worker. Revisa ' + log + ' antes de continuar.')
+    if (reconcile) {
+      check(attempts.includes('api-attempt.json') && existsSync(join(log, 'api-upload.json')),
+        'Faltan los recibos del intento y respuesta del Worker.')
+      check(same(readReceipt('api-upload.json'), { candidate, staged: requestedVersion, baseline }),
+        'El recibo de subida no corresponde a la versión solicitada.')
+    } else {
+      check(!apiReceipts.some(name => existsSync(join(log, name))),
+        'Ya existe un intento o recibo del Worker. Revisa ' + log + ' antes de continuar.')
+    }
     check(existsSync(join(log, 'pages-stage.json')) && attempts.includes('pages-attempt.json'),
       'Faltan los recibos de la App ya subida.')
   } else if (mode !== '--check') {
@@ -115,16 +127,44 @@ async function main() {
   })()
   check(/^[A-Za-z0-9._~+/=-]+$/.test(token || ''), 'Sesión de Cloudflare no disponible o inválida.')
   const apiResponse = (path, upload) => {
+    check(!reconcile || !upload, 'La conciliación del Worker solo admite consultas GET.')
     const { status, body } = request('https://api.cloudflare.com/client/v4/accounts/' + account + path, { token, upload })
     let payload
     try { payload = JSON.parse(body) } catch {}
-    check(status >= 200 && status < 300 && payload?.success === true,
-      'Cloudflare HTTP ' + status + ' ' + path + ' códigos ' + JSON.stringify(payload?.errors?.map(error => error.code) || []))
+    if (status < 200 || status >= 300 || payload?.success !== true) {
+      const codes = Array.isArray(payload?.errors) ? payload.errors.map(error => Number(error.code)).filter(Number.isInteger) : []
+      throw Object.assign(new Error('Cloudflare HTTP ' + status + ' ' + path + ' códigos ' + JSON.stringify(codes)), {
+        httpStatus: status, codes,
+      })
+    }
     return payload
   }
   const api = (path, upload) => apiResponse(path, upload).result
   const versionsPath = '/workers/workers/' + worker + '/versions'
   const version = id => api(versionsPath + '/' + id + '?include=modules')
+  const missingVersion = error => error.httpStatus === 404 && error.codes.includes(10071)
+  async function reconcileVersion(id) {
+    for (const delay of [0, 1500, 3000]) {
+      if (delay) await wait(delay)
+      try { return version(id) } catch (error) {
+        if (!missingVersion(error)) throw error
+      }
+    }
+    try {
+      const latest = version('latest')
+      if (latest?.id === id) return latest
+    } catch (error) {
+      if (!missingVersion(error)) throw error
+    }
+    let found
+    try {
+      found = api('/workers/scripts/' + worker + '/versions/' + id)
+    } catch (error) {
+      if (error.httpStatus !== 404) throw error
+    }
+    check(found?.id === id, 'Cloudflare aún no devuelve la versión ' + id + ' en ninguna consulta por ID.')
+    throw new Error('Cloudflare reconoce la versión ' + id + ' y aún no devuelve sus módulos. Falta verificar el SHA-256 remoto.')
+  }
   function activeVersion() {
     const { deployments } = api('/workers/scripts/' + worker + '/deployments')
     const versions = deployments?.[0]?.versions
@@ -146,8 +186,10 @@ async function main() {
   'La configuración de la versión activa difiere del Preview KIT-R01.')
   const officialAssets = extractAssets(fetchBytes(appPreview, '/admin/login').toString('utf8'))
   check(officialAssets.includes('/assets/index-CJlGawlV.js'), 'El dominio oficial no sirve el bundle esperado de KIT-R01.')
-  const pages = api('/pages/projects/intap-web2')
-  check(pages.name === 'intap-web2' && pages.production_branch && pages.production_branch !== branch, 'Destino App Pages no confirmado como Preview.')
+  if (!reconcile) {
+    const pages = api('/pages/projects/intap-web2')
+    check(pages.name === 'intap-web2' && pages.production_branch && pages.production_branch !== branch, 'Destino App Pages no confirmado como Preview.')
+  }
   if (mode === '--check') {
     console.log(JSON.stringify({
       result: 'KAWLINK_KIT_R02_PREFLIGHT_PASS', candidate, active: baseline,
@@ -199,19 +241,21 @@ async function main() {
       'El intento de Pages corresponde a otra rama o candidato.')
     check(same(readReceipt('pages-stage.json'), { candidate, appOrigin: recoveredApp, assets }),
       'El recibo de Pages no coincide con el origen y los hashes esperados.')
-    const endpoint = '/pages/projects/intap-web2/deployments'
-    let recorded
-    // This is the pagination pattern used by the existing release runners.
-    for (let page = 1; page <= 25; page++) {
-      const { result: deployments, result_info: info } = apiResponse(page === 1 ? endpoint : endpoint + '?page=' + page)
-      check(Array.isArray(deployments), 'Lista de deployments de Pages inválida.')
-      recorded = deployments.find(deployment => deployment.url?.replace(/\/$/, '') === recoveredApp)
-      if (recorded || !deployments.length || (Number.isInteger(info?.total_pages) && page >= info.total_pages)) break
+    if (!reconcile) {
+      const endpoint = '/pages/projects/intap-web2/deployments'
+      let recorded
+      // This is the pagination pattern used by the existing release runners.
+      for (let page = 1; page <= 25; page++) {
+        const { result: deployments, result_info: info } = apiResponse(page === 1 ? endpoint : endpoint + '?page=' + page)
+        check(Array.isArray(deployments), 'Lista de deployments de Pages inválida.')
+        recorded = deployments.find(deployment => deployment.url?.replace(/\/$/, '') === recoveredApp)
+        if (recorded || !deployments.length || (Number.isInteger(info?.total_pages) && page >= info.total_pages)) break
+      }
+      const trigger = recorded?.deployment_trigger?.metadata
+      check(recorded?.environment === 'preview' && recorded.latest_stage?.status === 'success' &&
+        trigger?.branch === branch && trigger.commit_hash === candidate,
+      'Cloudflare no confirma el deployment Pages de Preview para este candidato.')
     }
-    const trigger = recorded?.deployment_trigger?.metadata
-    check(recorded?.environment === 'preview' && recorded.latest_stage?.status === 'success' &&
-      trigger?.branch === branch && trigger.commit_hash === candidate,
-    'Cloudflare no confirma el deployment Pages de Preview para este candidato.')
     appOrigin = recoveredApp
   } else {
     check(existsSync(wrangler), 'Falta Wrangler en el build local.')
@@ -229,43 +273,57 @@ async function main() {
     check(appOrigin, 'Falta la URL inmutable de Pages. Revisa el intento en Cloudflare.')
     save('pages-stage.json', { candidate, appOrigin, assets })
   }
-  const routes = workerOnly ? ['/admin/login', '/superadmin/products'] : ['/admin/login']
-  for (const path of routes) {
-    check(same(extractAssets(fetchBytes(appOrigin, path).toString('utf8')), Object.keys(assets)),
-      'Las referencias del App Preview no corresponden al build en ' + path + '.')
+  const verifyApp = () => {
+    const routes = workerOnly ? ['/admin/login', '/superadmin/products'] : ['/admin/login']
+    for (const path of routes) {
+      check(same(extractAssets(fetchBytes(appOrigin, path).toString('utf8')), Object.keys(assets)),
+        'Las referencias del App Preview no corresponden al build en ' + path + '.')
+    }
+    for (const [asset, expected] of Object.entries(assets)) {
+      check(sha256(fetchBytes(appOrigin, asset)) === expected, 'Bytes inesperados de App Pages: ' + asset)
+    }
+    console.log('APP_ORIGIN=' + appOrigin)
   }
-  for (const [asset, expected] of Object.entries(assets)) {
-    check(sha256(fetchBytes(appOrigin, asset)) === expected, 'Bytes inesperados de App Pages: ' + asset)
-  }
-  console.log('APP_ORIGIN=' + appOrigin)
+  if (!reconcile) verifyApp()
 
   verifyHead()
   check(activeVersion() === baseline, 'Cambió Preview antes de subir la versión del Worker.')
-  const payload = {
-    main_module: moduleName,
-    modules: [{
-      name: moduleName,
-      content_type: 'application/javascript+module',
-      content_base64: moduleBytes.toString('base64'),
-    }],
-    bindings: previous.bindings.map(binding => binding.name === 'APP_PAGES_ORIGIN'
-      ? { name: binding.name, type: 'plain_text', text: appOrigin }
-      : { name: binding.name, type: 'inherit', version_id: baseline }),
-    annotations: { 'workers/tag': candidate, 'workers/message': 'KAWLINK KIT-R02 Preview stage' },
-    compatibility_flags: previous.compatibility_flags || [],
+  let uploadedId
+  if (reconcile) {
+    const requestBody = readFileSync(join(build, apiPayloadName))
+    check(same(readReceipt('api-attempt.json'), {
+      candidate, baseline, appOrigin, moduleSha256, payloadSha256: sha256(requestBody),
+    }), 'El intento guardado no coincide con el candidato, la App y los bytes locales.')
+    uploadedId = requestedVersion
+    console.log('Verificando versión de Worker ya registrada: ' + uploadedId)
+  } else {
+    const payload = {
+      main_module: moduleName,
+      modules: [{
+        name: moduleName,
+        content_type: 'application/javascript+module',
+        content_base64: moduleBytes.toString('base64'),
+      }],
+      bindings: previous.bindings.map(binding => binding.name === 'APP_PAGES_ORIGIN'
+        ? { name: binding.name, type: 'plain_text', text: appOrigin }
+        : { name: binding.name, type: 'inherit', version_id: baseline }),
+      annotations: { 'workers/tag': candidate, 'workers/message': 'KAWLINK KIT-R02 Preview stage' },
+      compatibility_flags: previous.compatibility_flags || [],
+    }
+    for (const key of settings) {
+      if (key !== 'compatibility_flags' && previous[key] !== undefined) payload[key] = previous[key]
+    }
+    const requestBody = JSON.stringify(payload)
+    writeFileSync(join(build, apiPayloadName), requestBody, { flag: 'wx', mode: 0o600 })
+    console.log('Subiendo versión del Worker para preparar Preview.')
+    save('api-attempt.json', { candidate, baseline, appOrigin, moduleSha256, payloadSha256: sha256(requestBody) })
+    const uploaded = api(versionsPath + '?deploy=false', build)
+    check(isVersionId(uploaded?.id) && uploaded.id !== baseline, 'Subida API sin identificador nuevo.')
+    uploadedId = uploaded.id
+    save('api-upload.json', { candidate, staged: uploadedId, baseline })
   }
-  for (const key of settings) {
-    if (key !== 'compatibility_flags' && previous[key] !== undefined) payload[key] = previous[key]
-  }
-  const requestBody = JSON.stringify(payload)
-  writeFileSync(join(build, apiPayloadName), requestBody, { flag: 'wx', mode: 0o600 })
-  console.log('Subiendo versión del Worker para preparar Preview.')
-  save('api-attempt.json', { candidate, baseline, appOrigin, moduleSha256, payloadSha256: sha256(requestBody) })
-  const uploaded = api(versionsPath + '?deploy=false', build)
-  check(/^[a-f0-9-]{36}$/i.test(uploaded?.id || '') && uploaded.id !== baseline, 'Subida API sin identificador nuevo.')
-  save('api-upload.json', { candidate, staged: uploaded.id, baseline })
-  const staged = version(uploaded.id)
-  check(staged.id === uploaded.id && staged.annotations?.['workers/tag'] === candidate &&
+  const staged = reconcile ? await reconcileVersion(uploadedId) : version(uploadedId)
+  check(staged.id === uploadedId && staged.annotations?.['workers/tag'] === candidate &&
     staged.main_module === moduleName && staged.modules?.length === 1 &&
     staged.modules[0].name === moduleName &&
     sha256(Buffer.from(staged.modules[0].content_base64, 'base64')) === moduleSha256,
@@ -280,14 +338,22 @@ async function main() {
     const expected = name === 'APP_PAGES_ORIGIN' ? { ...binding, text: appOrigin } : binding
     check(same(expected, actual.get(name)), 'Binding inesperado: ' + name)
   }
+  if (reconcile) {
+    console.log('Versión remota verificada: ' + uploadedId)
+    verifyApp()
+  }
   check(activeVersion() === baseline, 'El tráfico cambió durante la preparación.')
   check(same(extractAssets(fetchBytes(appPreview, '/admin/login').toString('utf8')), officialAssets),
     'Cambió el App oficial durante la preparación.')
   const receipt = {
-    result: 'KAWLINK_KIT_R02_STAGE_PASS', candidate, staged: uploaded.id, rollback: baseline,
+    result: 'KAWLINK_KIT_R02_STAGE_PASS', candidate, staged: uploadedId, rollback: baseline,
     appOrigin, webOrigin: baselineWeb, moduleSha256, assets, bindings: actual.size,
   }
-  save('stage-pass.json', receipt)
+  if (reconcile && existsSync(join(log, 'stage-pass.json'))) {
+    check(same(readReceipt('stage-pass.json'), receipt), 'El recibo Stage existente difiere de la verificación actual.')
+  } else {
+    save('stage-pass.json', receipt)
+  }
   console.log(JSON.stringify(receipt, null, 2))
 }
 
