@@ -1421,7 +1421,8 @@ me.patch('/artifacts/:id/profile', async (c) => {
   const result = await c.env.DB.prepare(
     `UPDATE intap_artifacts
         SET profile_id = ?, updated_at = datetime('now')
-      WHERE id = ? AND owner_user_id = ? AND status = 'activated'`
+      WHERE id = ? AND owner_user_id = ? AND status = 'activated'
+        AND NOT EXISTS (SELECT 1 FROM artifact_kit_metadata km WHERE km.artifact_id=intap_artifacts.id)`
   ).bind(profileId, artifactId, userId).run()
   if (Number((result as any)?.meta?.changes || 0) !== 1) {
     return c.json({ ok: false, error: 'Artefacto no encontrado o no pertenece a tu cuenta.' }, 404)
