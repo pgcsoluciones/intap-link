@@ -4,6 +4,7 @@ import { apiGet, apiPost, apiPatch } from '../../lib/api'
 
 type Artifact = {
   id: string
+  kit_bound?: boolean
   display_code?: string | null
   destination?: 'profile' | 'banks' | 'reviews'
   name?: string
@@ -70,7 +71,9 @@ export function ArtifactManager() {
     .then(([meResult, artifactsResult]: any[]) => {
       if (meResult.ok) setMe(meResult.data)
       if (artifactsResult.ok) setArtifacts(artifactsResult.data || [])
+      else { setArtifacts([]); setMessage(artifactsResult.error || 'No se pudieron cargar tus productos.') }
     })
+    .catch(() => setMessage('No se pudieron cargar tus productos.'))
     .finally(() => setLoading(false))
 
   useEffect(() => { refresh() }, [])
@@ -143,7 +146,7 @@ export function ArtifactManager() {
               </div> : item.status==='activated' && <button className="mt-3 w-full rounded-xl border p-2" onClick={()=>setEditing({id:item.id,name:item.name||'',location:item.location||''})}>Editar nombre y ubicación</button>}
               <button className="mt-3 w-full rounded-xl border p-2" onClick={()=>void navigator.clipboard.writeText(item.public_url).then(()=>setMessage('Enlace copiado.')).catch(()=>setMessage('No se pudo copiar el enlace.'))}>Copiar enlace permanente</button>
 
-              {!linked && me?.profile_id && (
+              {!item.kit_bound && !linked && me?.profile_id && (
                 <button type="button" disabled={busy} onClick={() => void runAction(item, 'link-current')} className="mt-4 w-full rounded-xl bg-slate-950 px-3 py-3 text-sm font-black text-white disabled:opacity-40">Vincular a mi perfil</button>
               )}
 
@@ -155,7 +158,7 @@ export function ArtifactManager() {
                 <button type="button" disabled={busy} onClick={() => void runAction(item, 'reactivate')} className="mt-4 w-full rounded-xl bg-slate-950 px-3 py-3 text-sm font-black text-white disabled:opacity-40">Reactivar producto</button>
               )}
 
-              {linked && (
+              {!item.kit_bound && linked && (
                 <button type="button" disabled={busy} onClick={() => setConfirmUnlink(item)} className="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-black text-slate-600 disabled:opacity-40">Desvincular del perfil</button>
               )}
 
