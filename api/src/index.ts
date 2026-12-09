@@ -1005,6 +1005,41 @@ app.get('/api/v1/superadmin/artifacts/:id', requireSuperAdmin('viewer'), async (
   return c.json({ ok: true, data: normalizeSuperAdminArtifact(c, row) })
 })
 
+// Additional products use the existing inventory and never create a new account.
+app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support'), async (c) => {
+  let body: any
+  try { body = await c.req.json() } catch { return c.json({ok:false,error:'JSON inválido.'},400) }
+  const profileId = typeof body?.profile_id === 'string' ? body.profile_id.trim() : ''
+  const quantity = body?.quantity
+  const destination = body?.destination
+  const productType = body?.product_type
+  if (!profileId || !Number.isInteger(quantity) || quantity < 1 || quantity > 25 || !isKitDestination(destination) || !(ARTIFACT_PRODUCT_TYPES as readonly string[]).includes(productType)) return c.json({ok:false,error:'Solicitud inválida.'},400)
+  const profile = await c.env.DB.prepare("SELECT id,user_id FROM profiles WHERE id=? AND is_active=1 AND user_id IS NOT NULL").bind(profileId).first()
+  if (!profile) return c.json({ok:false,error:'Perfil no disponible.'},404)
+  const owner = String(profile.user_id)
+  const last = await c.env.DB.prepare("SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line='L'").first()
+  const start = Number(last?.last || 0)+1
+  if (start+quantity-1>32767) return c.json({ok:false,error:'Serie física agotada.'},409)
+  const statements: D1PreparedStatement[] = []
+  const products = []
+  for(let i=0;i<quantity;i++){
+    const id=crypto.randomUUID(), publicCode=generateHumanCode(10), seq=start+i
+    const alphabet='0123456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+    let v=seq+340, part=''
+    for(let j=0;j<3;j++){part=alphabet[v%alphabet.length]+part;v=Math.floor(v/alphabet.length)}
+    const displayCode='L'+part
+    statements.push(c.env.DB.prepare("INSERT INTO intap_artifacts(id,public_code,product_type,status,owner_user_id,profile_id,activated_at,created_at,updated_at) SELECT ?,?,?,'activated',user_id,id,datetime('now'),datetime('now'),datetime('now') FROM profiles WHERE id=? AND user_id=? AND is_active=1").bind(id,publicCode,productType,profileId,owner))
+    statements.push(c.env.DB.prepare("INSERT INTO artifact_display_identifiers(artifact_id,display_code,product_line,sequence_number) VALUES (?,?,'L',?)").bind(id,displayCode,seq))
+    statements.push(c.env.DB.prepare("INSERT INTO artifact_kit_metadata(artifact_id,destination) VALUES (?,?)").bind(id,destination))
+    products.push({id,public_code:publicCode,display_code:displayCode,destination,public_url:publicArtifactUrl(artifactWebOrigin(c),publicCode)})
+  }
+  try { await c.env.DB.batch(statements) } catch(error) {
+    console.error('[kit-expand]',error)
+    return c.json({ok:false,error:'No se pudo completar el lote. Verifique el inventario antes de reintentar.'},409)
+  }
+  return c.json({ok:true,data:products},201)
+})
+
 app.patch('/api/v1/superadmin/artifacts/:id/profile', requireSuperAdmin('support'), async (c) => {
   const id = String(c.req.param('id') || '').trim()
   let body: any = {}
