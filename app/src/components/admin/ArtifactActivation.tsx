@@ -6,6 +6,7 @@ import { useProfileQrDownload } from './shared/useProfileQrDownload'
 type Artifact = {
   id: string
   kit_bound?: boolean
+  can_unlink?: boolean
   display_code?: string | null
   destination?: 'profile' | 'banks' | 'reviews'
   name?: string
@@ -169,7 +170,7 @@ export function ArtifactManager() {
                 <button type="button" disabled={busy} onClick={() => void runAction(item, 'reactivate')} className="mt-4 w-full rounded-xl bg-slate-950 px-3 py-3 text-sm font-black text-white disabled:opacity-40">Reactivar producto</button>
               )}
 
-              {!item.kit_bound && linked && !revoked && (
+              {item.can_unlink === true && linked && !revoked && (
                 <button type="button" disabled={busy} onClick={() => setConfirmUnlink(item)} className="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-black text-slate-600 disabled:opacity-40">Desvincular del perfil</button>
               )}
 

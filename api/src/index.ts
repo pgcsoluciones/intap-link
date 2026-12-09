@@ -1401,7 +1401,7 @@ me.get('/artifacts', async (c) => {
 
   return c.json({
     ok: true,
-    data: (rows.results as any[]).map(row => ({ ...artifactPublicResponse(c, row), display_code: row.display_code ?? null, destination: row.destination, kit_bound: Number(row.kit_bound) === 1, name: row.name, location: row.location })),
+    data: (rows.results as any[]).map(row => ({ ...artifactPublicResponse(c, row), display_code: row.display_code ?? null, destination: row.destination, kit_bound: Number(row.kit_bound) === 1, can_unlink: scope === null && Number(row.kit_bound) !== 1 && Boolean(row.profile_id) && row.status !== 'revoked', name: row.name, location: row.location })),
   })
 })
 

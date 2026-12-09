@@ -148,3 +148,14 @@ assert unlink_route.index('if (scope !== null)') < unlink_route.index('UPDATE in
 assert 'artifact_kit_metadata' in unlink_route
 assert 'teamMembership' in unlink_route
 print('KIT scoped unlink protection PASS')
+
+# UI must consume the server's unlink capability.
+owner_list = worker.split("me.get('/artifacts',",1)[1].split(
+    "me.get('/artifacts/activation/intent'",1
+)[0]
+assert 'can_unlink: scope === null' in owner_list
+assert 'Number(row.kit_bound) !== 1' in owner_list
+panel = Path('app/src/components/admin/ArtifactActivation.tsx').read_text()
+assert 'item.can_unlink === true && linked && !revoked' in panel
+assert '{!item.kit_bound && linked && !revoked && (' not in panel
+print('KIT API/UI authority contract PASS')
