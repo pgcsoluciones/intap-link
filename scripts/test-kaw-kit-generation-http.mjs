@@ -344,6 +344,20 @@ check(
  'Ampliacion vacia rechazada'
 )
 
+// Concurrent HTTP requests must not duplicate a logical expansion.
+const concurrentPayload={...expansion,banks_quantity:1,reviews_quantity:1,request_id:'concurrent-test-request-0001'}
+const beforeConcurrent=count('intap_artifacts')
+const concurrent=await Promise.all([
+ post('/superadmin/artifacts/kit-expand',concurrentPayload),
+ post('/superadmin/artifacts/kit-expand',concurrentPayload)
+])
+assert(concurrent.some(result=>result.status===201))
+assert(concurrent.every(result=>[200,201,409].includes(result.status)),JSON.stringify(concurrent))
+assert.equal(count('intap_artifacts'),beforeConcurrent+2)
+const concurrentReplay=await post('/superadmin/artifacts/kit-expand',concurrentPayload)
+check(concurrentReplay,200,'Reintento de ampliacion concurrente')
+assert.equal(count('intap_artifacts'),beforeConcurrent+2)
+
 const inventory = '/superadmin/artifacts'
 const list = await request(`${inventory}?q=bk-${product.public_code}`)
 check(list,200,'Busqueda de inventario por codigo BK')
