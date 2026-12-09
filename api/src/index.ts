@@ -1345,22 +1345,34 @@ me.get('/', async (c) => {
 
 // ── Physical artifacts owned by the authenticated user ───────────────────
 
+async function kitOwnerScope(c: any, userId: string): Promise<string | null | false> {
+  const user = await c.env.DB.prepare('SELECT email FROM users WHERE id=?').bind(userId).first()
+  if (String(user?.email || '').trim().toLowerCase() !== 'intapcard@gmail.com') return null
+  const active = await readIntapSelection(c)
+  if (!active || !['free','paid'].includes(active.kind) || !matchesActiveIntapTab(c, active)) return false
+  return active.id
+}
+
 me.patch('/artifacts/:id/kit-metadata', async (c) => {
   const userId = c.get('userId') as string
   const id = c.req.param('id')
+  const scope = await kitOwnerScope(c,userId)
+  if (scope === false) return c.json({ok:false,error:'Selecciona la cuenta activa.'},403)
   let body: any
   try { body = await c.req.json() } catch { return c.json({ok:false,error:'JSON inválido.'},400) }
   if (!body || typeof body.name !== 'string' || typeof body.location !== 'string' || body.name.trim().length > 120 || body.location.trim().length > 160) return c.json({ok:false,error:'Metadatos inválidos.'},400)
   const result = await c.env.DB.prepare(
     `UPDATE artifact_kit_metadata SET name=?, location=?, updated_at=datetime('now')
-      WHERE artifact_id=? AND EXISTS (SELECT 1 FROM intap_artifacts a WHERE a.id=artifact_id AND a.owner_user_id=? AND a.status='activated')`
-  ).bind(body.name.trim(),body.location.trim(),id,userId).run()
+      WHERE artifact_id=? AND EXISTS (SELECT 1 FROM intap_artifacts a WHERE a.id=artifact_id AND a.owner_user_id=? AND a.status='activated' AND (? IS NULL OR a.profile_id=?))`
+  ).bind(body.name.trim(),body.location.trim(),id,userId,scope,scope).run()
   if (!result.meta.changes) return c.json({ok:false,error:'Producto no disponible.'},404)
   return c.json({ok:true})
 })
 
 me.get('/artifacts', async (c) => {
   const userId = c.get('userId') as string
+  const scope = await kitOwnerScope(c,userId)
+  if (scope === false) return c.json({ok:false,error:'Selecciona la cuenta activa.'},403)
   const rows = await c.env.DB.prepare(
     `SELECT a.id, a.public_code, a.product_type, a.status, a.profile_id,
             a.activated_at, a.created_at, a.updated_at,
@@ -1371,9 +1383,9 @@ me.get('/artifacts', async (c) => {
        LEFT JOIN profiles p ON p.id = a.profile_id
        LEFT JOIN artifact_kit_metadata km ON km.artifact_id = a.id
        LEFT JOIN artifact_display_identifiers di ON di.artifact_id = a.id
-      WHERE a.owner_user_id = ?
+      WHERE a.owner_user_id = ? AND (? IS NULL OR a.profile_id=?)
       ORDER BY a.created_at DESC`
-  ).bind(userId).all()
+  ).bind(userId,scope,scope).all()
 
   return c.json({
     ok: true,
