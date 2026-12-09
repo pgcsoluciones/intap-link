@@ -383,6 +383,24 @@ assert.deepEqual(recovered.body.data.items.map(item => item.kit_links),batchProd
 assert.equal(recovered.body.data.items.at(-1).status,'revoked')
 
 const expansionItems = expanded.body.data
+const allInventory=await request(inventory+'?limit=200')
+check(allInventory,200,'Inventario general incluye ampliaciones')
+for(const device of expansionItems){
+ const item=allInventory.body.data.items.find(x=>x.id===device.id)
+ assert(item,'Dispositivo ausente del inventario: '+device.display_code)
+ assert.equal(item.display_code,device.display_code)
+ assert.equal(item.destination,device.destination)
+ assert.equal(item.owner_user_id,'owner')
+ assert.equal(item.profile_id,'profile-1')
+ assert.equal(item.kit_bound,true)
+ assert.equal(item.kit_links,null)
+ const found=await request(inventory+'?q='+encodeURIComponent(device.display_code))
+ check(found,200,'Busqueda por identificador fisico de ampliacion')
+ assert(found.body.data.items.some(x=>x.id===device.id))
+ const individual=await request(inventory+'/'+device.id)
+ check(individual,200,'Ficha de ampliacion')
+ assert.deepEqual(individual.body.data,item)
+}
 const expandedBatch = await request(`${inventory}/${expansionItems[0].id}/batch`)
 check(expandedBatch,200,'Recuperacion de ampliacion BK y RS sin mezclar lotes')
 assert.deepEqual(expandedBatch.body.data.items.map(item => item.destination),['banks','banks','reviews','reviews','reviews'])
