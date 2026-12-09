@@ -15,7 +15,7 @@ function appOrigin() {
 }
 
 type ProductState = 'loading' | 'pending_activation' | 'profile_draft' | 'profile_draft_owner' | 'team_unassigned' | 'team_pending' | 'team_unavailable' | 'blocked' | 'unavailable' | 'not_ready' | 'later' | 'error'
-type ArtifactInfo = { public_code?: string; product_type?: string; label?: string }
+type ArtifactInfo = { public_code?: string; display_code?: string; product_type?: string; label?: string }
 
 export default function ArtifactLinkResolver() {
   const { publicCode = '' } = useParams()
@@ -37,6 +37,8 @@ export default function ArtifactLinkResolver() {
 
   useEffect(() => {
     let active = true
+    setState('loading')
+    setArtifact(null)
     const inspect = async () => {
       if (!code) { setMessage('Este producto no tiene un identificador válido.'); setState('error'); return }
       try {
@@ -111,6 +113,7 @@ export default function ArtifactLinkResolver() {
             <div style={{ width: 48, height: 48, margin: '20px auto 0', display: 'grid', placeItems: 'center', borderRadius: '50%', background: '#ecfeff', color: '#0891b2', fontSize: 24, fontWeight: 900 }}>✓</div>
             <h1 style={{ margin: '16px 0 8px', fontSize: 26 }}>Bienvenido a Kawvo Link</h1>
             <p style={{ margin: 0, lineHeight: 1.6, color: '#64748b' }}>Encontramos tu {artifact?.label || 'producto Kawvo'}.</p>
+            {artifact?.display_code && <p style={{ margin: '8px 0 0', color: '#334155', fontSize: 14, fontWeight: 700 }}>Estás configurando el dispositivo <strong>{artifact.display_code}</strong></p>}
 
             {!teamOpen && !independentConfirm && <div style={{ marginTop: 22 }}>
               <button type="button" onClick={() => setIndependentConfirm(true)} style={primaryButton}>Activación independiente</button>
