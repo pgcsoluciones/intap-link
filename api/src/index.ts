@@ -1043,6 +1043,11 @@ app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support')
   }
   statements.unshift(c.env.DB.prepare("INSERT INTO artifact_kit_requests(id,fingerprint,response_json) VALUES (?,?,?)").bind(requestId,fingerprint,JSON.stringify(products)))
   try { await c.env.DB.batch(statements) } catch(error) {
+    const replay = await c.env.DB.prepare("SELECT fingerprint,response_json FROM artifact_kit_requests WHERE id=?").bind(requestId).first()
+    if (replay) {
+      if (replay.fingerprint !== fingerprint) return c.json({ok:false,error:'Solicitud ya utilizada.'},409)
+      return c.json({ok:true,data:JSON.parse(String(replay.response_json))},200)
+    }
     console.error('[kit-expand]',error)
     return c.json({ok:false,error:'No se pudo completar el lote. Verifique el inventario antes de reintentar.'},409)
   }
