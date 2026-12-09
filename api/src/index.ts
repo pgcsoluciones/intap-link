@@ -1313,16 +1313,20 @@ me.get('/artifacts', async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT a.id, a.public_code, a.product_type, a.status, a.profile_id,
             a.activated_at, a.created_at, a.updated_at,
-            p.slug as profile_slug, p.name as profile_name
+            p.slug as profile_slug, p.name as profile_name, di.display_code,
+            COALESCE(km.destination,'profile') AS destination,
+            COALESCE(km.name,'') AS name, COALESCE(km.location,'') AS location
        FROM intap_artifacts a
        LEFT JOIN profiles p ON p.id = a.profile_id
+       LEFT JOIN artifact_kit_metadata km ON km.artifact_id = a.id
+       LEFT JOIN artifact_display_identifiers di ON di.artifact_id = a.id
       WHERE a.owner_user_id = ?
       ORDER BY a.created_at DESC`
   ).bind(userId).all()
 
   return c.json({
     ok: true,
-    data: (rows.results as any[]).map(row => artifactPublicResponse(c, row)),
+    data: (rows.results as any[]).map(row => ({ ...artifactPublicResponse(c, row), display_code: row.display_code ?? null, destination: row.destination, name: row.name, location: row.location })),
   })
 })
 
