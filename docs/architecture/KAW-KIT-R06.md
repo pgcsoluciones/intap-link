@@ -1,0 +1,17 @@
+# KAW-KIT-R06 — Inventario universal y distribución
+Autorizado por Juan Luis Prince el 2026-12-09. Base main f55b2d1091bd1a2a9cd4f5742cdc3d08a8331467 (PR #221). No equivale a autorización de despliegue sin QA Preview.
+## Invariantes
+- Un inventario físico y motor KIT; generación exclusiva Super Admin. Modalidades Free, Plus, Med, Team, master patrocinador y beneficiario patrocinado, preservando reglas y series existentes.
+- Generar y asignar son operaciones separables. Patrocinador recibe KIT ya fabricados; sus códigos de activación no crean KIT ni inventario. Vincular el dispositivo existente al beneficiario.
+- Principal/BK/RS conservan URLs, NFC y códigos físicos. Entitlements, consentimiento, publicación y aislamiento de cuentas no se relajan.
+- Contador 200 y aviso físico resueltos según propietario; no reabrir. Preservar R04/R05 y descargas.
+## M1
+Auditar generadores, resolver público, scopes, perfiles y esquema vigente. Reutilizar intap_artifacts, artifact_base_kits, artifact_display_identifiers, artifact_activation_codes, artifact_kit_requests y asociaciones existentes. Extraer motor común transaccional e idempotente; conservar series y roles. Carpetas administrativas con creación, renombrado, movimiento individual/masivo y eliminación sin borrar dispositivos. Lote original inmutable. Migraciones aditivas solo si necesarias.
+## M2
+Selector de modalidad y carpeta en Super Admin. Vistas Med y Patrocinio limitadas por autoridad existente; Master solo su inventario. Selección de KIT patrocinados disponibles por código, lote, carpeta, tipo, cantidad y filtros; asignación atómica a patrocinador, sin regenerar. Trazabilidad de generación, clasificación, asignación, entrega registrada, activación y cambios de estado, con actor, fecha, entidad y estado anterior/nuevo; no inferir entrega. Paginación servidor 25/50/100, contadores reales, selección entre páginas y alcance explícito de selección masiva. Descargas autorizadas reutilizan exportadores existentes.
+## M3
+Adaptar activación y resolución para perfiles normales, patrocinados, Med y Team según auditoría. Regularización selectiva e idempotente de legacy sin cambiar códigos ni propietarios. Pruebas de autorización cruzada, concurrencia, rollback, reintentos, publicación, enlaces y descargas, migraciones vacías y sobre baseline. CI y revisión independiente; Preview aislado y QA autenticado por propietario antes de Producción. No tocar producción ni main durante desarrollo.
+## Evidencia inicial
+En baseline R04 se observó sponsored-code-generation.ts sin inserción en artifact_base_kits; sponsored-consent-claim.ts vincula artifact existente a sponsored_profiles; consulta KIT normal usa profiles. Revalidar en base R05 antes de editar. No afirmar compatibilidad Med/Team sin inspección. Verificar alcance de panel administrativo frente a master y permisos de carpetas.
+## Estado
+Contrato inicial registrado; implementación, pruebas y QA pendientes. Trabajar en macrolotes relacionados sin detenerse por observaciones no bloqueantes.
