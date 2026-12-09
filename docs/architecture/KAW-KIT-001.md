@@ -44,3 +44,7 @@ B2_DYNAMIC_ARTIFACTS_HANDOFF_2026-08-11.md confirma resolución 302 no-store por
 ## Aclaración funcional del propietario — 2026-12-09
 
 La descarga, copia, impresión y reutilización de los QR BK y RS ya asociados a la cuenta es libre y repetible desde sus respectivas secciones, bajo la autoridad del propietario de la cuenta activa. No constituye ampliación, no consume inventario, no crea códigos ni dispositivos y no requiere autorización administrativa. La ampliación se reserva a productos físicos adicionales con identificadores independientes, asignados por Super Admin. Criterio de aceptación: las descargas repetidas conservan el enlace y no mutan inventario ni asociaciones; se mantiene el aislamiento entre cuentas.
+
+## Evidencia de cierre de controles locales — 2026-12-09
+
+Candidato funcional `095bc1c65968f5fc424dfb08582ba3f7052ff5ec`: CI #1882 success (48356837560); Multicuenta CI #1881 success (48356671544). Se incorporaron pruebas HTTP de recuperación privada antes de publicación, aislamiento, repetición sin mutación de inventario, selección activa, pestaña obsoleta y concurrencia de ampliación. La concurrencia usa SQLite simulado, no certifica D1 remoto. Próxima fase: preparar OPS Preview, verificar migraciones 0155/0156 y capacidad D1, QA autenticado de paneles y LINK-FIRST. No autoriza merge ni producción.
