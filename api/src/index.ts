@@ -1082,9 +1082,10 @@ app.patch('/api/v1/superadmin/artifacts/:id/profile', requireSuperAdmin('support
     if (!profile) return c.json({ ok: false, error: 'Perfil destino no encontrado o inactivo.' }, 404)
   }
 
-  await c.env.DB.prepare(
-    "UPDATE intap_artifacts SET profile_id = ?, updated_at = datetime('now') WHERE id = ?"
+  const changed = await c.env.DB.prepare(
+    "UPDATE intap_artifacts SET profile_id = ?, updated_at = datetime('now') WHERE id = ? AND status IN ('activated','suspended') AND NOT EXISTS (SELECT 1 FROM artifact_kit_metadata km WHERE km.artifact_id=intap_artifacts.id)"
   ).bind(profileId, id).run()
+  if (Number(changed.meta.changes || 0) !== 1) return c.json({ok:false,error:'El producto cambió durante la operación.'},409)
 
   const row = await c.env.DB.prepare(
     SUPERADMIN_ARTIFACT_SELECT + ' WHERE a.id = ? LIMIT 1'
