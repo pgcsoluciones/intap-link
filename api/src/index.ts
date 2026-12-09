@@ -1010,6 +1010,8 @@ app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support')
   let body: any
   try { body = await c.req.json() } catch { return c.json({ok:false,error:'JSON inválido.'},400) }
   const profileId = typeof body?.profile_id === 'string' ? body.profile_id.trim() : ''
+  const requestId = typeof body?.request_id === 'string' ? body.request_id.trim() : ''
+  if (!/^[a-zA-Z0-9_-]{16,100}$/.test(requestId)) return c.json({ok:false,error:'Identificador de solicitud inválido.'},400)
   const quantity = body?.quantity
   const destination = body?.destination
   const productType = body?.product_type
@@ -1017,6 +1019,12 @@ app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support')
   const profile = await c.env.DB.prepare("SELECT id,user_id FROM profiles WHERE id=? AND is_active=1 AND user_id IS NOT NULL").bind(profileId).first()
   if (!profile) return c.json({ok:false,error:'Perfil no disponible.'},404)
   const owner = String(profile.user_id)
+  const fingerprint = JSON.stringify([profileId,owner,quantity,destination,productType])
+  const previous = await c.env.DB.prepare("SELECT fingerprint,response_json FROM artifact_kit_requests WHERE id=?").bind(requestId).first()
+  if (previous) {
+    if (previous.fingerprint !== fingerprint) return c.json({ok:false,error:'Solicitud ya utilizada.'},409)
+    return c.json({ok:true,data:JSON.parse(String(previous.response_json))},200)
+  }
   const last = await c.env.DB.prepare("SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line='L'").first()
   const start = Number(last?.last || 0)+1
   if (start+quantity-1>32767) return c.json({ok:false,error:'Serie física agotada.'},409)
@@ -1033,6 +1041,7 @@ app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support')
     statements.push(c.env.DB.prepare("INSERT INTO artifact_kit_metadata(artifact_id,destination) VALUES (?,?)").bind(id,destination))
     products.push({id,public_code:publicCode,display_code:displayCode,destination,public_url:publicArtifactUrl(artifactWebOrigin(c),publicCode)})
   }
+  statements.unshift(c.env.DB.prepare("INSERT INTO artifact_kit_requests(id,fingerprint,response_json) VALUES (?,?,?)").bind(requestId,fingerprint,JSON.stringify(products)))
   try { await c.env.DB.batch(statements) } catch(error) {
     console.error('[kit-expand]',error)
     return c.json({ok:false,error:'No se pudo completar el lote. Verifique el inventario antes de reintentar.'},409)

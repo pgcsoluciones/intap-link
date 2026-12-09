@@ -6,3 +6,10 @@ CREATE TABLE IF NOT EXISTS artifact_kit_metadata (
  location TEXT NOT NULL DEFAULT '' CHECK(length(location)<=160),
  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS artifact_kit_requests (
+ id TEXT PRIMARY KEY,
+ fingerprint TEXT NOT NULL,
+ response_json TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
