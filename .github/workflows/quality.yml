@@ -17,6 +17,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=critical
+      - run: node scripts/test-kaw-kit-destinations.mjs
+      - run: python3 scripts/test-kaw-kit-schema.py
       - run: node scripts/test-kawvo-r4-reviews-core.mjs
       - run: node scripts/test-kawvo-r4-google-search.mjs
       - run: node scripts/test-kawvo-r4-reviews-integration.mjs
