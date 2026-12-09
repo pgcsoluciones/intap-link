@@ -57,3 +57,22 @@ with db:
     db.execute("INSERT INTO display_test VALUES ('new',2)")
 assert db.execute("SELECT sequence_number FROM display_test WHERE artifact_id='new'").fetchone()==(2,)
 print('KIT atomic conflict model PASS')
+
+# Exercise the actual metadata UPSERT statement extracted from the Worker,
+# not a separately maintained approximation of its authorization predicate.
+import re
+worker=Path('api/src/index.ts').read_text()
+match=re.search(r'`(INSERT INTO artifact_private_metadata\(artifact_id,name,location\).*?ON CONFLICT\(artifact_id\) DO UPDATE SET name=excluded.name,location=excluded.location,updated_at=datetime\(\x27now\x27\))`',worker,re.S)
+assert match, 'Worker metadata statement not found'
+db.execute('ALTER TABLE intap_artifacts ADD COLUMN owner_user_id TEXT')
+db.execute('ALTER TABLE intap_artifacts ADD COLUMN profile_id TEXT')
+db.execute('ALTER TABLE intap_artifacts ADD COLUMN status TEXT')
+db.execute("INSERT INTO intap_artifacts(id,owner_user_id,profile_id,status) VALUES ('owned','u1','p1','activated'),('suspended','u1','p1','suspended')")
+statement=match.group(1)
+assert db.execute(statement,('Desk','Office','owned','u1','p1','p1')).rowcount==1
+for artifact,user,scope in [('owned','u2',None),('owned','u1','p2'),('suspended','u1','p1'),('missing','u1',None)]:
+    assert db.execute(statement,('Forbidden','Forbidden',artifact,user,scope,scope)).rowcount==0
+assert db.execute("SELECT name,location FROM artifact_private_metadata WHERE artifact_id='owned'").fetchone()==('Desk','Office')
+assert db.execute(statement,('New desk','New office','owned','u1',None,None)).rowcount==1
+assert db.execute("SELECT name,location FROM artifact_private_metadata WHERE artifact_id='owned'").fetchone()==('New desk','New office')
+print('KIT actual metadata SQL authority assertions PASS')
