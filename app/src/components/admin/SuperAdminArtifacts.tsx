@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { apiGet, apiPatch, apiPost } from '../../lib/api'
+import { apiDelete, apiGet, apiPatch, apiPost } from '../../lib/api'
 import SuperAdminLayout from './SuperAdminLayout'
 import * as XLSX from 'xlsx'
 import { downloadQrFile, downloadQrPng } from '../../../../shared/qr-file-delivery'
@@ -75,6 +75,9 @@ const CODE_LABELS: Record<CodeStatus, string> = {
   none: 'Sin código',
 }
 
+type InventoryFolder = { id: string; name: string; total: number }
+const FOLDERS_ENDPOINT = '/superadmin/artifact-folders'
+
 const PAGE_SIZES = [25, 50, 100]
 
 function destinationLabel(value?: string) { return value==='banks'?'Cuentas bancarias':value==='reviews'?'Reseñas':'Presentación' }
@@ -132,7 +135,13 @@ export default function SuperAdminArtifacts() {
   const inventoryRequest = useRef(0)
   const [destinationFilter, setDestinationFilter] = useState('')
   const [pageSize, setPageSize] = useState(PAGE_SIZES[0])
-  const appliedFilters = useRef({query:'',status:'',product:'',destination:'',pageSize:PAGE_SIZES[0]})
+  const [folders, setFolders] = useState<InventoryFolder[]>([])
+  const [folder, setFolder] = useState('')
+  const [folderName, setFolderName] = useState('')
+  const [moveFolder, setMoveFolder] = useState('')
+  const [picked, setPicked] = useState<string[]>([])
+  const [folderBusy, setFolderBusy] = useState(false)
+  const appliedFilters = useRef({query:'',status:'',product:'',destination:'',folder:'',pageSize:PAGE_SIZES[0]})
   const [selected, setSelected] = useState<ArtifactItem | null>(null)
   const detailDialog = useRef<HTMLDialogElement>(null)
   const detailRequest = useRef(0)
@@ -181,6 +190,7 @@ export default function SuperAdminArtifacts() {
       if (filters.query.trim()) params.set('q', filters.query.trim())
       if (filters.status) params.set('status', filters.status)
       if (filters.product) params.set('product_type', filters.product)
+      if (filters.folder) params.set('folder', filters.folder)
       if (filters.destination) params.set('destination', filters.destination)
       const [artifactsJson, subscribersJson]: any[] = await Promise.all([
         apiGet(`/superadmin/artifacts?${params.toString()}`),
@@ -219,11 +229,54 @@ export default function SuperAdminArtifacts() {
   }
 
   const searchInventory = (product = productFilter, size = appliedFilters.current.pageSize) => {
-    const filters = {query,status:statusFilter,product,destination:destinationFilter,pageSize:size}
+    const filters = {query,status:statusFilter,product,destination:destinationFilter,folder,pageSize:size}
     appliedFilters.current = filters
     void loadInventory(1, filters)
   }
-  useEffect(() => { void loadInventory() }, [])
+  async function loadFolders() {
+    const response = await apiGet<{ ok: boolean; data: InventoryFolder[] }>(FOLDERS_ENDPOINT)
+    if (!response.ok) throw new Error('No se pudieron cargar las carpetas.')
+    setFolders(response.data)
+  }
+
+  async function changeFolders(action: 'create' | 'rename' | 'delete' | 'move') {
+    if (folderBusy) return
+    const active = folders.find(item => item.id === folder)
+    if (action === 'delete' && (!active || !window.confirm(`¿Eliminar la carpeta «${active.name}»? Sus productos pasarán a Sin clasificar.`))) return
+    setFolderBusy(true)
+    setError('')
+    try {
+      const path = FOLDERS_ENDPOINT + '/' + encodeURIComponent(folder)
+      const response = await ({
+        create: () => apiPost(FOLDERS_ENDPOINT, { name: folderName }),
+        rename: () => apiPatch(path, { name: folderName }),
+        delete: () => apiDelete(path),
+        move: () => apiPost(FOLDERS_ENDPOINT + '/move', { artifact_ids: picked, folder_id: moveFolder || null }),
+      }[action])()
+      if (!response.ok) throw new Error(response.error || 'No se pudo actualizar la carpeta.')
+      if (action === 'delete') {
+        setFolder('')
+        if (moveFolder === folder) setMoveFolder('')
+        if (appliedFilters.current.folder === folder) appliedFilters.current = { ...appliedFilters.current, folder: '' }
+      }
+      setFolderName('')
+      setPicked([])
+      await Promise.all([loadFolders(), loadInventory()])
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'No se pudo actualizar la carpeta.')
+    } finally {
+      setFolderBusy(false)
+    }
+  }
+
+  function toggleArtifact(id: string) {
+    setPicked(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])
+  }
+
+  useEffect(() => {
+    void loadInventory()
+    void loadFolders().catch(failure => setError(failure.message))
+  }, [])
   const selectedId = selected?.id
   useEffect(() => {
     const dialog = detailDialog.current
@@ -639,10 +692,36 @@ export default function SuperAdminArtifacts() {
             </div>
           </div>
 
+          <fieldset className="mt-5 flex flex-wrap gap-2 rounded-xl border p-3" disabled={folderBusy}>
+            <legend className="px-1 text-sm font-bold">Carpetas</legend>
+            <select aria-label="Filtrar por carpeta" value={folder} onChange={event => setFolder(event.target.value)} className="min-w-0 max-w-full rounded-lg border p-2">
+              <option value="">Todas las carpetas</option>
+              <option value="unfiled">Sin clasificar</option>
+              {folders.map(item => <option key={item.id} value={item.id}>{item.name} ({item.total})</option>)}
+            </select>
+            <button type="button" onClick={() => searchInventory()} className="rounded-lg border px-3 py-2">Filtrar por carpeta</button>
+            <input aria-label="Nombre de carpeta" value={folderName} onChange={event => setFolderName(event.target.value)} maxLength={100} placeholder="Nombre de carpeta" className="min-w-0 max-w-full rounded-lg border p-2" />
+            <button type="button" disabled={!folderName.trim()} onClick={() => void changeFolders('create')} className="rounded-lg border px-3 py-2 disabled:opacity-40">Crear</button>
+            {folders.some(item => item.id === folder) && <>
+              <button type="button" disabled={!folderName.trim()} onClick={() => void changeFolders('rename')} className="rounded-lg border px-3 py-2 disabled:opacity-40">Renombrar</button>
+              <button type="button" onClick={() => void changeFolders('delete')} className="rounded-lg border px-3 py-2">Eliminar carpeta</button>
+            </>}
+          </fieldset>
+          {picked.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span role="status">{picked.length} seleccionados</span>
+            <select aria-label="Carpeta de destino" value={moveFolder} onChange={event => setMoveFolder(event.target.value)} className="min-w-0 max-w-full rounded-lg border p-2">
+              <option value="">Sin clasificar</option>
+              {folders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+            <button type="button" disabled={folderBusy || picked.length > 500} onClick={() => void changeFolders('move')} className="rounded-lg border px-3 py-2 disabled:opacity-40">Mover selección</button>
+            <button type="button" disabled={folderBusy} onClick={() => setPicked([])} className="rounded-lg border px-3 py-2">Limpiar selección</button>
+          </div>}
+
           <ul className="mt-6 space-y-2 lg:hidden">
             {pagedArtifacts.map(item => (
               <li key={item.id} className="min-w-0 rounded-xl border border-slate-200 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
+                  <input type="checkbox" aria-label={`Seleccionar ${item.display_code || item.public_code}`} checked={picked.includes(item.id)} onChange={() => toggleArtifact(item.id)} className="mr-2 size-5 align-middle" />
                   <ArtifactCode code={item.display_code || item.public_code} onOpen={() => void openDetail(item.id)} />
                   <Badge>{STATUS_LABELS[item.status]}</Badge>
                 </div>
@@ -656,7 +735,7 @@ export default function SuperAdminArtifacts() {
               <tbody>
                 {pagedArtifacts.map(item => (
                   <tr key={item.id} className="border-b border-slate-100 align-top">
-                    <td className="p-3"><ArtifactCode code={item.display_code || item.public_code} onOpen={() => void openDetail(item.id)} />{item.display_code && <p className="break-all text-xs text-slate-500">{item.public_code}</p>}</td>
+                    <td className="p-3"><input type="checkbox" aria-label={`Seleccionar ${item.display_code || item.public_code}`} checked={picked.includes(item.id)} onChange={() => toggleArtifact(item.id)} className="mr-2 size-5 align-middle" /><ArtifactCode code={item.display_code || item.public_code} onOpen={() => void openDetail(item.id)} />{item.display_code && <p className="break-all text-xs text-slate-500">{item.public_code}</p>}</td>
                     <td className="p-3">{productLabel(item.product_type)}<p className="text-xs text-slate-500">{item.kit_links ? 'Kit base' : item.kit_bound ? 'Ampliación' : 'Producto individual'}</p></td>
                     <td className="p-3"><Badge>{STATUS_LABELS[item.status] || item.status}</Badge></td>
                     <td className="p-3"><Badge>{CODE_LABELS[item.activation_code_status || 'none']}</Badge>{item.activation_code_used_at && <div className="mt-1 text-[10px] text-slate-400">{formatDate(item.activation_code_used_at)}</div>}</td>

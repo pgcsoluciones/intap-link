@@ -15,3 +15,7 @@ Adaptar activación y resolución para perfiles normales, patrocinados, Med y Te
 En baseline R04 se observó sponsored-code-generation.ts sin inserción en artifact_base_kits; sponsored-consent-claim.ts vincula artifact existente a sponsored_profiles; consulta KIT normal usa profiles. Revalidar en base R05 antes de editar. No afirmar compatibilidad Med/Team sin inspección. Verificar alcance de panel administrativo frente a master y permisos de carpetas.
 ## Estado
 Contrato inicial registrado; implementación, pruebas y QA pendientes. Trabajar en macrolotes relacionados sin detenerse por observaciones no bloqueantes.
+
+## Carpetas de Super Admin
+
+La migración aditiva `0157_artifact_folders.sql` registra las carpetas y sus miembros. La asignación de carpeta se guarda por producto físico y conserva su lote de fabricación. El listado admite el filtro `folder` y la opción Sin clasificar. Super Admin puede crear, renombrar, eliminar y mover una selección explícita de hasta 500 dispositivos. Eliminar una carpeta libera sus asociaciones y conserva los productos.

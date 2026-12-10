@@ -1,3 +1,4 @@
+import { registerArtifactFolderRoutes } from './artifact-folders'
 import { kitRedirectPath, isKitDestination, parseKitPublicCode, kitBaseLinks } from './kit-destinations'
 import { readIntapSelection, matchesActiveIntapTab } from './intap-active-account'
 import { registerLinkReviewRoutes } from './reviews/link-adapter'
@@ -1049,6 +1050,8 @@ const SUPERADMIN_ARTIFACT_SELECT = `
   LEFT JOIN artifact_activation_claims cl ON cl.artifact_id = a.id
 `
 
+registerArtifactFolderRoutes(app)
+
 app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) => {
   const rawLimit = Number(c.req.query('limit') || '100')
   const rawOffset = Number(c.req.query('offset') || '0')
@@ -1079,6 +1082,14 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
   if (destination) {
     conditions.push("(COALESCE(km.destination, 'profile') = ? OR bk.artifact_id IS NOT NULL)")
     bindings.push(destination)
+  }
+  const folder = c.req.query('folder')
+  if (folder === 'unfiled') {
+    conditions.push('NOT EXISTS (SELECT 1 FROM artifact_folder_members WHERE artifact_id=a.id)')
+  } else if (folder) {
+    if (folder.length > 128) return c.json({ ok: false, error: 'Carpeta inválida.' }, 400)
+    conditions.push('EXISTS (SELECT 1 FROM artifact_folder_members WHERE artifact_id=a.id AND folder_id=?)')
+    bindings.push(folder)
   }
   const parsed = parseKitPublicCode(q)
   if (parsed?.destination) {

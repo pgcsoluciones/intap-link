@@ -85,7 +85,8 @@ INSERT INTO profiles VALUES
 
 for(const migration of [
  '0155_artifact_kit_metadata.sql',
- '0156_artifact_base_kits.sql'
+ '0156_artifact_base_kits.sql',
+ '0157_artifact_folders.sql'
 ]){
  db.exec(readFileSync(
   'docs/releases/kawvo-kit-proposed-migrations/'+migration,
@@ -506,5 +507,30 @@ for (const destination of ['banks','reviews']) {
  assert(page.body.data.items.every(item=>item.kit_links||item.destination===destination))
 }
 check(await request(inventory+'?destination=invalid'),400,'Destino inválido')
+const folders='/superadmin/artifact-folders'
+const write=(method,body)=>({method,body:JSON.stringify(body)})
+check(await request(folders,write('POST',{name:'Producción'}),null),401,'Carpeta requiere sesión')
+const createdFolder=await request(folders,write('POST',{name:'Producción'}))
+check(createdFolder,201,'Crear carpeta')
+const folderId=createdFolder.body.data.id
+check(await request(folders,write('POST',{name:'Producción'})),409,'Nombre de carpeta único')
+check(await request(folders+'/'+folderId,write('PATCH',{name:'Diciembre'})),200,'Renombrar carpeta')
+const selectedIds=['paging-1','paging-2']
+check(await request(folders+'/move',write('POST',{folder_id:folderId,artifact_ids:[...selectedIds,'missing']})),409,'Movimiento completo o ninguno')
+assert.equal(count('artifact_folder_members'),0)
+check(await request(folders+'/move',write('POST',{folder_id:folderId,artifact_ids:selectedIds})),200,'Mover selección')
+const filed=await request(inventory+'?folder='+folderId+'&limit=25')
+check(filed,200,'Filtrar carpeta')
+assert.equal(filed.body.data.total,2)
+assert.deepEqual(filed.body.data.items.map(item=>item.id).sort(),selectedIds)
+const folderList=await request(folders)
+assert.deepEqual(folderList.body.data,[{id:folderId,name:'Diciembre',total:2}])
+const inventoryCount=count('intap_artifacts')
+check(await request(folders+'/'+folderId,{method:'DELETE'}),200,'Eliminar carpeta')
+assert.equal(count('intap_artifacts'),inventoryCount)
+assert.equal(count('artifact_folder_members'),0)
+const unfiled=await request(inventory+'?folder=unfiled')
+check(unfiled,200,'Filtrar sin clasificar')
+assert.equal(unfiled.body.data.total,inventoryCount)
 console.log('PASS: GENERACION HTTP KIT COMPLETA')
 db.close()
