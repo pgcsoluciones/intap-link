@@ -768,13 +768,14 @@ app.post('/api/v1/public/artifacts/identify', async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT a.public_code, a.product_type, a.status, a.owner_user_id,
+    `SELECT a.public_code, a.product_type, a.status, a.owner_user_id, ic.modality,
             CASE
               WHEN ac.id IS NULL THEN 'none'
               WHEN ac.status = 'active' AND ac.expires_at IS NOT NULL AND ac.expires_at <= datetime('now') THEN 'expired'
               ELSE ac.status
             END AS activation_code_status
        FROM intap_artifacts a
+       LEFT JOIN artifact_inventory_classification ic ON ic.artifact_id=a.id
        LEFT JOIN artifact_activation_codes ac
          ON ac.id = (
            SELECT ac2.id FROM artifact_activation_codes ac2
@@ -798,6 +799,7 @@ app.post('/api/v1/public/artifacts/identify', async (c) => {
     data: {
       public_code: artifact.public_code,
       product_type: artifact.product_type,
+      activation_mode: artifact.modality === 'team' ? 'team' : artifact.modality === 'sponsor_master' ? 'sponsor_master' : 'independent',
       status: 'available',
     },
   })
