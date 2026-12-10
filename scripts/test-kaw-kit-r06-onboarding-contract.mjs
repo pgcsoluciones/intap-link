@@ -4,6 +4,7 @@ import fs from 'node:fs'
 const read = path => fs.readFileSync(path, 'utf8')
 const app = read('app/src/App.tsx')
 const onboarding = read('app/src/components/admin/free/onboarding/FreeActivationOnboarding.tsx')
+const quickActions = read('app/src/components/admin/free/FreeQuickActions.tsx')
 const scanEntry = read('app/src/components/admin/ScanActivationEntry.tsx')
 const scanStatus = read('api/src/scan-status.ts')
 const scanClaim = read('api/src/scan-to-claim.ts')
@@ -20,9 +21,10 @@ assert.match(scanStatus, /resumeOnboarding/)
 assert.match(publicResolver, /artifact\?\.activation_mode === 'team'/)
 assert.match(publicResolver, /\/public\/team\/code\/inspect-v2/)
 for (const step of ['Tus datos','Tu apariencia','Tu actividad']) assert.ok(onboarding.includes(step), 'Missing step: ' + step)
-for (const route of ['/me/profile','/me/contact','/me/links','/me/profile/free-appearance','/me/products','/profile/gallery/upload']) {
+for (const route of ['/me/profile','/me/contact','/me/profile/free-appearance','/me/products','/profile/gallery/upload']) {
   assert.ok(onboarding.includes(route), 'Wizard does not save through existing API: ' + route)
 }
+assert.ok(onboarding.includes('<FreeQuickActions embedded') && quickActions.includes('/me/free/quick-actions'), 'Wizard must use the panel contact actions API')
 assert.match(onboarding, /status: 'complete'/)
 assert.doesNotMatch(onboarding, /is_published:\s*true/)
 assert.match(onboarding, /navigate\('\/admin\/free'/)

@@ -11,7 +11,7 @@ function mapsEmbedUrl(query: string) {
   return `https://www.google.com/maps?q=${encodeURIComponent(query)}&output=embed`
 }
 
-export default function FreeLocation() {
+export default function FreeLocation({ embedded = false, onSelectionChange }: { embedded?: boolean; onSelectionChange?: (value: { address: string; mapUrl: string; selected: boolean }) => void } = {}) {
   const navigate = useNavigate()
   const [address, setAddress] = useState('')
   const [mapUrl, setMapUrl] = useState('')
@@ -21,6 +21,10 @@ export default function FreeLocation() {
   const [saved, setSaved] = useState(false)
   const [selected, setSelected] = useState(false)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    onSelectionChange?.({ address, mapUrl, selected })
+  }, [address, mapUrl, selected, onSelectionChange])
 
   useEffect(() => {
     apiGet('/me/contact').then((json: any) => {
@@ -151,7 +155,7 @@ export default function FreeLocation() {
   return (
     <main className="min-h-screen bg-[#f7f9fc] font-['Inter'] text-slate-950">
       <div className="mx-auto w-full max-w-[470px] px-5 pb-24 pt-5">
-        <FreeBackButton onClick={() => navigate('/admin/free')} />
+        {!embedded && <FreeBackButton onClick={() => navigate('/admin/free')} />}
 
         <p className="text-[11px] font-black uppercase tracking-[0.18em] text-cyan-600">Plan Gratis</p>
         <h1 className="mt-1 text-2xl font-black tracking-[-0.04em]">Ubicación</h1>
@@ -159,7 +163,7 @@ export default function FreeLocation() {
           Encuentra tu negocio o dirección sin salir del panel, confirma el punto en el mapa y guárdalo en tu perfil.
         </p>
 
-        <form onSubmit={save} className="mt-5 rounded-[26px] border border-slate-200 bg-white p-5 shadow-[0_12px_35px_rgba(15,23,42,.05)]">
+        <form onSubmit={embedded ? event => event.preventDefault() : save} className="mt-5 rounded-[26px] border border-slate-200 bg-white p-5 shadow-[0_12px_35px_rgba(15,23,42,.05)]">
           <label className="text-xs font-black text-slate-600">Nombre del negocio o dirección</label>
           <input
             value={address}
@@ -238,12 +242,12 @@ export default function FreeLocation() {
           {saved && <p className="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-700">Ubicación guardada y botón de contacto actualizado.</p>}
           {error && <p className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-xs font-bold text-red-600">{error}</p>}
 
-          <button
+          {!embedded && <button
             disabled={saving || !selected}
             className="mt-5 w-full rounded-2xl bg-gradient-to-r from-cyan-500 to-violet-600 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             {saving ? 'Guardando…' : 'Guardar ubicación'}
-          </button>
+          </button>}
 
           {saved && (
             <button
@@ -256,10 +260,10 @@ export default function FreeLocation() {
           )}
         </form>
 
-        <div className="mt-5">
+        {!embedded && <div className="mt-5">
           <FreeUpgradeCard compact />
-        </div>
-        <div className="mt-4"><FreeBackButton onClick={() => navigate('/admin/free')} /></div>
+        </div>}
+        {!embedded && <div className="mt-4"><FreeBackButton onClick={() => navigate('/admin/free')} /></div>}
       </div>
     </main>
   )

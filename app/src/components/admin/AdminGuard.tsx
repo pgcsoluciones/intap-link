@@ -56,6 +56,9 @@ function interruptedFreeOnboardingRoute(data: any): string | null {
 
   const template = readTemplateData(data?.templateData ?? data?.template_data)
   if (template.team_member === true || String(template.team_member || '').toLowerCase() === 'true') return null
+  const physicalFlow = readTemplateData(template.physical_activation_onboarding)
+  if (physicalFlow.version === 1 && physicalFlow.status === 'complete') return null
+  if (physicalFlow.version === 1 && physicalFlow.status === 'in_progress') return '/admin/free/onboarding/quick'
 
   const slug = String(data?.slug || '').trim().toLowerCase()
   if (!slug.startsWith('kawvo-')) return null
