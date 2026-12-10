@@ -266,6 +266,15 @@ app.post('/api/v1/superadmin/kawmed/batches',requireSuperAdmin('super_admin'),as
   if(folderId!==null&&(typeof folderId!=='string'||folderId.length>128))return c.json({ok:false,error:'Carpeta inválida.'},400)
   if(folderId&&!await c.env.DB.prepare('SELECT id FROM artifact_folders WHERE id=?').bind(folderId).first())return c.json({ok:false,error:'Carpeta no encontrada.'},404)
   const id=crypto.randomUUID(),name=clean(body.name,120)||('Lote MED '+new Date().toISOString().slice(0,10)),adminId=String(c.get('adminUserId')||'')
+  const requestKey=String(c.req.header('Idempotency-Key')||'').trim()
+  if(requestKey.length>128)return c.json({ok:false,error:'Clave de solicitud inválida.'},422)
+  const requestPayload=JSON.stringify([quantity,programId||null,folderId,clean(body.name,120),clean(body.notes,500)])
+  const recover=async()=>{
+    if(!requestKey)return null
+    return await c.env.DB.prepare('SELECT request_payload,receipt_json FROM medical_kit_requests WHERE actor=? AND request_key=?').bind(adminId,requestKey).first()
+  }
+  const previous:any=await recover()
+  if(previous)return previous.request_payload===requestPayload?c.json(JSON.parse(previous.receipt_json),201):c.json({ok:false,error:'La clave ya corresponde a otra solicitud.'},409)
   const codes:any[]=[],reserved=new Set<string>()
   for(let i=0;i<quantity;i++){
     let code=''
@@ -287,7 +296,12 @@ app.post('/api/v1/superadmin/kawmed/batches',requireSuperAdmin('super_admin'),as
   for(const item of codes) statements.push(...medicalBaseKitRecords(c.env.DB,item.id,adminId))
   const appUrl=String(c.env.APP_URL||'https://app.intaprd.com').replace(/\/$/,'')
   const receipt={ok:true,data:{batch_id:id,name,quantity,sponsored:Boolean(programId),codes:codes.map(x=>({code:x.code,station_number:x.station_number,display_code:x.display_code,claim_url:appUrl+'/claim/kawmed?code='+encodeURIComponent(x.code)}))}}
-  await c.env.DB.batch(statements)
+  if(requestKey)statements.push(c.env.DB.prepare('INSERT INTO medical_kit_requests(actor,request_key,request_payload,batch_id,receipt_json) VALUES (?,?,?,?,?)').bind(adminId,requestKey,requestPayload,id,JSON.stringify(receipt)))
+  try{await c.env.DB.batch(statements)}catch(error){
+    const existing:any=await recover()
+    if(existing)return existing.request_payload===requestPayload?c.json(JSON.parse(existing.receipt_json),201):c.json({ok:false,error:'La clave ya corresponde a otra solicitud.'},409)
+    throw error
+  }
   return c.json(receipt,201)
 })
 
