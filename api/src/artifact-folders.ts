@@ -71,7 +71,7 @@ export function registerArtifactFolderRoutes(app: any) {
           WHERE ${guard} AND EXISTS (SELECT 1 FROM artifact_folders WHERE id=?)
           ON CONFLICT(artifact_id) DO UPDATE SET folder_id=excluded.folder_id`)
           .bind(folder,selection,selection,ids.length,folder)
-    const [verification] = await db.batch([
+    const [verification] = await db.batch<{ valid: number }>([
       db.prepare(`SELECT ${guard} AND (? IS NULL OR EXISTS (SELECT 1 FROM artifact_folders WHERE id=?)) AS valid`)
         .bind(selection,ids.length,folder,folder),
       move,

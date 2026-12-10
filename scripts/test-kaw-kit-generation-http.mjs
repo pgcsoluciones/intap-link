@@ -117,6 +117,7 @@ function prepared(sql,args=[]){
     results:db.prepare(sql).all(...args)
    }
   },
+  execute(){ return /^\s*SELECT\b/i.test(sql) ? this.all() : this.run() },
   async run(){
    const result=db.prepare(sql).run(...args)
    return {
@@ -134,7 +135,7 @@ const DB={
   try{
    const results=[]
    for(const statement of statements){
-    results.push(await statement.run())
+    results.push(await statement.execute())
    }
    db.exec('COMMIT')
    return results
