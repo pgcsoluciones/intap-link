@@ -9,6 +9,8 @@ const db=new DatabaseSync(':memory:')
 db.exec(`
 PRAGMA foreign_keys=ON;
 
+CREATE TABLE medical_access_codes(id TEXT PRIMARY KEY);
+
 CREATE TABLE users(
  id TEXT PRIMARY KEY,
  email TEXT
@@ -87,7 +89,8 @@ for(const migration of [
  '0155_artifact_kit_metadata.sql',
  '0156_artifact_base_kits.sql',
  '0157_artifact_folders.sql',
- '0158_artifact_inventory_trace.sql'
+ '0158_artifact_inventory_trace.sql',
+ '0159_medical_code_folders.sql'
 ]){
  db.exec(readFileSync(
   'docs/releases/kawvo-kit-proposed-migrations/'+migration,
@@ -688,5 +691,22 @@ assert.equal(masterReviews.body.data.redirect_path,'/p/master-publico?src=review
 db.exec("UPDATE sponsor_members SET status='inactive' WHERE sponsor_id='s1'")
 check(await masterResolve('rs'),410,'Master con membresía retirada no resuelve')
 assert.equal((await request(inventory+'?modality=sponsor_master')).body.data.total,1)
+db.exec("INSERT INTO medical_access_codes VALUES ('med-1'),('med-2')")
+const medFolder=await post(folders,{name:'Entrega MED'})
+check(medFolder,201,'Carpeta compartida MED')
+const medFolderId=medFolder.body.data.id
+const medMove='/superadmin/kawmed/codes/folder'
+check(await post(medMove,{medical_code_ids:['med-1','med-2'],folder_id:medFolderId},'owner'),403,'Carpetas MED exigen autoridad')
+check(await post(medMove,{medical_code_ids:['med-1','missing-med'],folder_id:medFolderId}),409,'No mover selección MED parcial')
+assert.equal(count('medical_code_folder_members'),0)
+check(await post(medMove,{medical_code_ids:['med-1','med-2'],folder_id:medFolderId}),200,'Mover selección MED entre páginas')
+assert.equal(count('medical_code_folder_members'),2)
+assert.equal(count('medical_code_folder_events'),2)
+check(await post(medMove,{medical_code_ids:['med-1','med-2'],folder_id:medFolderId}),200,'Mover a la misma carpeta no duplica eventos')
+assert.equal(count('medical_code_folder_events'),2)
+check(await request(folders+'/'+medFolderId,{method:'DELETE'}),200,'Eliminar carpeta compartida conserva códigos MED')
+assert.equal(count('medical_code_folder_members'),0)
+assert.equal(count('medical_access_codes'),2)
+assert.equal(count('medical_code_folder_events'),4)
 console.log('PASS: GENERACION HTTP KIT COMPLETA')
 db.close()

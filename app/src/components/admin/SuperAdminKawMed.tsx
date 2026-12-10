@@ -34,9 +34,9 @@ function MedPagination({page,total,onChange,label:pageLabel}:{page:number;total:
   </nav>
 }
 
-function MedCodesAccordion({group,title,rows,total,page,onPageChange,expanded,onToggle,busy,toggleCode,copyCodeClaimUrl,medicalClaimUrl}:{
+function MedCodesAccordion({group,title,rows,total,page,onPageChange,expanded,onToggle,busy,toggleCode,copyCodeClaimUrl,medicalClaimUrl,picked,onPick}:{
   group:MedGroup;title:string;rows:Code[];total:number;page:number;onPageChange:(value:number)=>void;expanded:boolean;onToggle:()=>void;busy:boolean;
-  toggleCode:(row:Code)=>Promise<void>;copyCodeClaimUrl:(row:Code)=>Promise<void>;medicalClaimUrl:(code:string)=>string
+  toggleCode:(row:Code)=>Promise<void>;copyCodeClaimUrl:(row:Code)=>Promise<void>;medicalClaimUrl:(code:string)=>string;picked:string[];onPick:(id:string)=>void
 }){
   const pageCount=Math.max(1,Math.ceil(total/MED_PAGE_SIZE))
   const current=Math.min(Math.max(1,page),pageCount)
@@ -51,7 +51,7 @@ function MedCodesAccordion({group,title,rows,total,page,onPageChange,expanded,on
       <div className="space-y-3 lg:hidden">
         {!visible.length&&<p className="text-sm text-slate-500">No hay códigos que coincidan.</p>}
         {visible.map(row=><article key={row.code} className="min-w-0 rounded-xl border p-3 text-sm">
-          <p className="break-all font-mono font-black">{row.display_code||'—'} · {row.code}</p>
+          <label className="flex items-center gap-2"><input type="checkbox" aria-label={'Seleccionar '+row.code} checked={picked.includes(row.id)} onChange={()=>onPick(row.id)}/><span className="min-w-0 break-all font-mono font-black">{row.display_code||'—'} · {row.code}</span></label>
           <p className="mt-1 font-semibold">{row.status==='claimed'?'Activado':row.status==='inactive'?'Inactivo':'Disponible'}</p>
           <p className="break-words text-slate-600">{row.batch_name||'Sin lote'} · {row.program_name||'Independiente'}</p>
           {row.sponsor_name&&<p className="break-words text-slate-600">{row.sponsor_name}</p>}
@@ -64,7 +64,7 @@ function MedCodesAccordion({group,title,rows,total,page,onPageChange,expanded,on
           </div>
         </article>)}
       </div>
-      <div className="mt-3 hidden overflow-x-auto lg:block rounded-2xl border border-slate-200"><table className="w-full min-w-[980px] text-left text-xs"><thead className="bg-slate-50 text-slate-400"><tr><th className="p-3">Estación</th><th className="p-3">Código</th><th className="p-3">Estado</th><th className="p-3">Lote</th><th className="p-3">Programa / patrocinador</th><th className="p-3">Médico</th><th className="p-3">Cuenta</th><th className="p-3">Enlace</th><th className="p-3">Control</th></tr></thead><tbody>{visible.map(row=><tr key={row.code} className="border-t border-slate-100"><td className="p-3 font-mono font-black">{row.display_code||'—'}</td><td className="p-3 font-mono font-black">{row.code}</td><td className="p-3"><span className={'rounded-full px-2 py-1 font-black '+(row.status==='claimed'?'bg-emerald-50 text-emerald-700':row.status==='inactive'?'bg-rose-50 text-rose-700':'bg-amber-50 text-amber-700')}>{row.status==='claimed'?'Activado':row.status==='inactive'?'Inactivo':'Disponible'}</span></td><td className="p-3">{row.batch_name||'—'}</td><td className="p-3"><div className="font-bold">{row.program_name||'Independiente'}</div><div className="mt-1 text-slate-400">{row.sponsor_name||'Sin patrocinador'}</div></td><td className="p-3">{row.medical_name?<><div className="font-bold">{row.medical_name}</div><div className="mt-1 text-slate-400">{row.medical_specialty||'—'} · /m/{row.medical_slug}</div><div className="mt-1 text-slate-400">{row.medical_phone||'—'}</div></>:'—'}</td><td className="p-3">{row.medical_email||row.claimed_email||'—'}</td><td className="p-3">{row.status==='available'?<div className="flex flex-col items-start gap-2"><button type="button" onClick={()=>void copyCodeClaimUrl(row)} className="rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 font-black text-cyan-800">Copiar enlace</button><a href={medicalClaimUrl(row.code)} target="_blank" rel="noopener noreferrer" className="font-semibold text-cyan-700 underline">Abrir activación</a></div>:row.status==='claimed'&&row.medical_slug?<a href={window.location.origin.replace('app.preview.','preview.').replace('app.','')+'/m/'+encodeURIComponent(row.medical_slug)} target="_blank" rel="noopener noreferrer" className="font-semibold text-cyan-700 underline">Ver perfil</a>:<span className="text-slate-400">{row.status==='inactive'?'Código inactivo':'—'}</span>}</td><td className="p-3">{row.status!=='claimed'?<button disabled={busy} onClick={()=>void toggleCode(row)} className="rounded-lg border border-slate-200 px-3 py-2 font-black">{row.status==='inactive'?'Reactivar':'Desactivar'}</button>:<span className="text-slate-400">Uso consumido</span>}</td></tr>)}{!rows.length&&<tr><td colSpan={9} className="p-6 text-center text-slate-400">No hay códigos que coincidan.</td></tr>}</tbody></table></div>
+      <div className="mt-3 hidden overflow-x-auto lg:block rounded-2xl border border-slate-200"><table className="w-full min-w-[980px] text-left text-xs"><thead className="bg-slate-50 text-slate-400"><tr><th className="p-3">Estación</th><th className="p-3">Código</th><th className="p-3">Estado</th><th className="p-3">Lote</th><th className="p-3">Programa / patrocinador</th><th className="p-3">Médico</th><th className="p-3">Cuenta</th><th className="p-3">Enlace</th><th className="p-3">Control</th></tr></thead><tbody>{visible.map(row=><tr key={row.code} className="border-t border-slate-100"><td className="p-3 font-mono font-black">{row.display_code||'—'}</td><td className="p-3 font-mono font-black"><label className="flex items-center gap-2"><input type="checkbox" aria-label={'Seleccionar '+row.code} checked={picked.includes(row.id)} onChange={()=>onPick(row.id)}/>{row.code}</label></td><td className="p-3"><span className={'rounded-full px-2 py-1 font-black '+(row.status==='claimed'?'bg-emerald-50 text-emerald-700':row.status==='inactive'?'bg-rose-50 text-rose-700':'bg-amber-50 text-amber-700')}>{row.status==='claimed'?'Activado':row.status==='inactive'?'Inactivo':'Disponible'}</span></td><td className="p-3">{row.batch_name||'—'}</td><td className="p-3"><div className="font-bold">{row.program_name||'Independiente'}</div><div className="mt-1 text-slate-400">{row.sponsor_name||'Sin patrocinador'}</div></td><td className="p-3">{row.medical_name?<><div className="font-bold">{row.medical_name}</div><div className="mt-1 text-slate-400">{row.medical_specialty||'—'} · /m/{row.medical_slug}</div><div className="mt-1 text-slate-400">{row.medical_phone||'—'}</div></>:'—'}</td><td className="p-3">{row.medical_email||row.claimed_email||'—'}</td><td className="p-3">{row.status==='available'?<div className="flex flex-col items-start gap-2"><button type="button" onClick={()=>void copyCodeClaimUrl(row)} className="rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 font-black text-cyan-800">Copiar enlace</button><a href={medicalClaimUrl(row.code)} target="_blank" rel="noopener noreferrer" className="font-semibold text-cyan-700 underline">Abrir activación</a></div>:row.status==='claimed'&&row.medical_slug?<a href={window.location.origin.replace('app.preview.','preview.').replace('app.','')+'/m/'+encodeURIComponent(row.medical_slug)} target="_blank" rel="noopener noreferrer" className="font-semibold text-cyan-700 underline">Ver perfil</a>:<span className="text-slate-400">{row.status==='inactive'?'Código inactivo':'—'}</span>}</td><td className="p-3">{row.status!=='claimed'?<button disabled={busy} onClick={()=>void toggleCode(row)} className="rounded-lg border border-slate-200 px-3 py-2 font-black">{row.status==='inactive'?'Reactivar':'Desactivar'}</button>:<span className="text-slate-400">Uso consumido</span>}</td></tr>)}{!rows.length&&<tr><td colSpan={9} className="p-6 text-center text-slate-400">No hay códigos que coincidan.</td></tr>}</tbody></table></div>
       <MedPagination page={current} total={total} label={title} onChange={onPageChange}/>
     </div>}
   </div>
@@ -82,6 +82,11 @@ export default function SuperAdminKawMed(){
   const[codesLoading,setCodesLoading]=useState(true)
   const[codesError,setCodesError]=useState('')
   const[codesRefresh,setCodesRefresh]=useState(0)
+  const[folders,setFolders]=useState<Array<{id:string;name:string}>>([])
+  const[folder,setFolder]=useState('')
+  const[folderName,setFolderName]=useState('')
+  const[moveFolder,setMoveFolder]=useState('')
+  const[picked,setPicked]=useState<string[]>([])
   const[profiles,setProfiles]=useState<Profile[]>([])
   const[demoInvitations,setDemoInvitations]=useState<any[]>([])
   const[demoProfileId,setDemoProfileId]=useState('')
@@ -100,7 +105,7 @@ export default function SuperAdminKawMed(){
   const[generatedExpanded,setGeneratedExpanded]=useState(true)
   const[generatedPage,setGeneratedPage]=useState(1)
   const[create,setCreate]=useState({sponsor_id:'',name:'',private_banner_image_url:'',private_cta_label:'Conocer más',private_cta_url:'',vademecum_url:'',vademecum_label:'Ver vademécum',representative_cta_label:'Mi visitador',representative_message_template:'Hola {visitador}, soy {medico}. Te contacto desde mi panel KawMed y necesito información de {patrocinador}.',notes:''})
-  const[batch,setBatch]=useState({program_id:'',name:'',quantity:10,notes:''})
+  const[batch,setBatch]=useState({program_id:'',name:'',quantity:10,notes:'',folder_id:''})
   const[masterSponsorId,setMasterSponsorId]=useState('')
   const[medicalMaster,setMedicalMaster]=useState<MedicalMaster|null>(null)
   const[newSponsor,setNewSponsor]=useState({name:'',contact_email:'',website_url:'',logo_url:''})
@@ -109,13 +114,15 @@ export default function SuperAdminKawMed(){
   const[sponsorLogoPreview,setSponsorLogoPreview]=useState('')
 
   const load=async()=>{
-    const[s,p,m]=await Promise.all([
+    const[s,p,m,f]=await Promise.all([
       apiGet('/superadmin/sponsors'),
       apiGet('/superadmin/kawmed/programs'),
       apiGet('/superadmin/kawmed/profiles'),
+      apiGet('/superadmin/artifact-folders'),
     ])
     if(s?.ok)setSponsors(Array.isArray(s.data)?s.data:[])
     if(p?.ok)setPrograms(Array.isArray(p.data)?p.data:[])
+    if(f?.ok)setFolders(Array.isArray(f.data)?f.data:[])
     setCodesRefresh(v=>v+1)
     if(m?.ok){
       const rows:Profile[]=Array.isArray(m.data)?m.data:[]
@@ -133,7 +140,7 @@ export default function SuperAdminKawMed(){
     const timer=window.setTimeout(()=>{
       const groups:MedGroup[]=['sponsored','independent']
       Promise.all(groups.map(group=>{
-        const params=new URLSearchParams({paged:'1',group,page:String(medPages[group]),page_size:String(MED_PAGE_SIZE),q:query.trim(),status})
+        const params=new URLSearchParams({paged:'1',group,page:String(medPages[group]),page_size:String(MED_PAGE_SIZE),q:query.trim(),status,folder})
         return apiGet('/superadmin/kawmed/codes?'+params)
       })).then(([s,i])=>{
         if(!live)return
@@ -143,7 +150,7 @@ export default function SuperAdminKawMed(){
       }).catch(err=>{if(live)setCodesError(err instanceof Error?err.message:'No se pudo cargar el inventario MED.')}).finally(()=>{if(live)setCodesLoading(false)})
     },200)
     return()=>{live=false;window.clearTimeout(timer)}
-  },[query,status,medPages.sponsored,medPages.independent,codesRefresh])
+  },[query,status,folder,medPages.sponsored,medPages.independent,codesRefresh])
   const totals={programs:programs.length,codes:codeStats.total,available:codeStats.available,claimed:codeStats.claimed}
   // El correo proviene de users.email (propietario del perfil), no del correo público del médico.
   // El backend mantiene además la misma restricción al crear cada invitación.
@@ -236,6 +243,21 @@ export default function SuperAdminKawMed(){
       notify('Programa médico actualizado.')
       await load()
     }catch(e){notify('',e instanceof Error?e.message:'No se pudo guardar.')}finally{setBusy(false)}
+  }
+  function togglePicked(id:string){setPicked(current=>current.includes(id)?current.filter(value=>value!==id):current.length<500?[...current,id]:current)}
+  async function createFolder(){
+    if(busy||!folderName.trim())return
+    setBusy(true);notify('')
+    try{await apiPost('/superadmin/artifact-folders',{name:folderName.trim()});setFolderName('');await load();notify('Carpeta creada.')}
+    catch(err){notify('',err instanceof Error?err.message:'No se pudo crear la carpeta.')}
+    finally{setBusy(false)}
+  }
+  async function moveCodes(){
+    if(busy||!picked.length||!window.confirm('¿Mover '+picked.length+' códigos MED seleccionados?'))return
+    setBusy(true);notify('')
+    try{await apiPost('/superadmin/kawmed/codes/folder',{medical_code_ids:picked,folder_id:moveFolder||null});setPicked([]);setCodesRefresh(v=>v+1);notify('Selección movida.')}
+    catch(err){notify('',err instanceof Error?err.message:'No se pudo mover la selección.')}
+    finally{setBusy(false)}
   }
   async function generateBatch(){
     setBusy(true);setGenerated([]);setGeneratedPage(1);setGeneratedExpanded(true);notify('')
@@ -334,6 +356,7 @@ export default function SuperAdminKawMed(){
         <div className={card}><h2 className="text-xl font-black">Generar lote de códigos MED</h2><p className="mt-1 text-sm leading-6 text-slate-500">Deja “KawMed independiente” para accesos sin patrocinador, o selecciona un programa para entregar un lote patrocinado completo.</p><div className="mt-4 grid gap-3">
           <label className={label}>Tipo de lote<select className={input} value={batch.program_id} onChange={e=>setBatch({...batch,program_id:e.target.value})}><option value="">KawMed independiente</option>{programs.filter(p=>p.enabled!==0).map(p=><option key={p.id} value={p.id}>{p.sponsor_name} · {p.name}</option>)}</select></label>
           <label className={label}>Nombre del lote<input className={input} value={batch.name} onChange={e=>setBatch({...batch,name:e.target.value})} placeholder="Ej. Lote 100 médicos · Congreso 2026"/></label>
+          <label className={label}>Carpeta comercial<select className={input} value={batch.folder_id} onChange={e=>setBatch({...batch,folder_id:e.target.value})}><option value="">Sin carpeta</option>{folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
           <label className={label}>Cantidad<input className={input} type="number" min={1} max={500} value={batch.quantity} onChange={e=>setBatch({...batch,quantity:Math.max(1,Math.min(500,Number(e.target.value)||1))})}/></label>
           <label className={label}>Notas<textarea className={input} value={batch.notes} onChange={e=>setBatch({...batch,notes:e.target.value})}/></label>
         </div><button onClick={()=>void generateBatch()} disabled={busy||batch.quantity<1} className="mt-4 rounded-xl bg-cyan-700 px-5 py-3 text-sm font-black text-white disabled:opacity-40">Generar {batch.quantity} código{batch.quantity===1?'':'s'} MED</button>
@@ -364,11 +387,17 @@ export default function SuperAdminKawMed(){
             <select className={input} value={status} onChange={e=>{setStatus(e.target.value);setMedPages({sponsored:1,independent:1})}}><option value="all">Todos</option><option value="available">Disponibles</option><option value="claimed">Activados</option><option value="inactive">Inactivos</option></select>
           </div>
         </div>
+        <div className="mt-4 flex flex-wrap items-end gap-2 rounded-xl border p-3">
+          <label className="min-w-0 text-xs font-bold">Filtrar carpeta<select className={input} value={folder} onChange={e=>{setFolder(e.target.value);setMedPages({sponsored:1,independent:1})}}><option value="">Todas</option><option value="unfiled">Sin carpeta</option>{folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+          <label className="min-w-0 text-xs font-bold">Nueva carpeta<input className={input} value={folderName} maxLength={100} onChange={e=>setFolderName(e.target.value)}/></label>
+          <button type="button" disabled={busy||!folderName.trim()} onClick={()=>void createFolder()} className="rounded-xl border px-3 py-2 font-bold disabled:opacity-40">Crear carpeta</button>
+          {picked.length>0&&<><span className="text-sm font-bold">{picked.length} seleccionados (incluidas otras páginas)</span><label className="min-w-0 text-xs font-bold">Mover a<select className={input} value={moveFolder} onChange={e=>setMoveFolder(e.target.value)}><option value="">Sin carpeta</option>{folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label><button type="button" disabled={busy} onClick={()=>void moveCodes()} className="rounded-xl border px-3 py-2 font-bold disabled:opacity-40">Mover selección</button><button type="button" onClick={()=>setPicked([])} className="rounded-xl border px-3 py-2 font-bold">Limpiar</button></>}
+        </div>
         {codesError&&<p role="alert" className="mt-3 text-sm text-rose-700">{codesError} <button type="button" onClick={()=>setCodesRefresh(v=>v+1)} className="font-bold underline">Reintentar</button></p>}
         {codesLoading&&<p role="status" className="mt-3 text-sm">Consultando inventario MED…</p>}
         {!codesLoading&&!codesError&&<div className="mt-4 space-y-3">
-          <MedCodesAccordion group="sponsored" title="Códigos patrocinados" rows={codePages.sponsored.items} total={codePages.sponsored.total} page={codePages.sponsored.page} onPageChange={value=>setMedPages(p=>({...p,sponsored:value}))} expanded={medOpen.sponsored} onToggle={()=>setMedOpen(p=>({...p,sponsored:!p.sponsored}))} busy={busy} toggleCode={toggleCode} copyCodeClaimUrl={copyCodeClaimUrl} medicalClaimUrl={medicalClaimUrl}/>
-          <MedCodesAccordion group="independent" title="Códigos independientes" rows={codePages.independent.items} total={codePages.independent.total} page={codePages.independent.page} onPageChange={value=>setMedPages(p=>({...p,independent:value}))} expanded={medOpen.independent} onToggle={()=>setMedOpen(p=>({...p,independent:!p.independent}))} busy={busy} toggleCode={toggleCode} copyCodeClaimUrl={copyCodeClaimUrl} medicalClaimUrl={medicalClaimUrl}/>
+          <MedCodesAccordion group="sponsored" title="Códigos patrocinados" rows={codePages.sponsored.items} total={codePages.sponsored.total} page={codePages.sponsored.page} onPageChange={value=>setMedPages(p=>({...p,sponsored:value}))} expanded={medOpen.sponsored} onToggle={()=>setMedOpen(p=>({...p,sponsored:!p.sponsored}))} busy={busy} toggleCode={toggleCode} copyCodeClaimUrl={copyCodeClaimUrl} medicalClaimUrl={medicalClaimUrl} picked={picked} onPick={togglePicked}/>
+          <MedCodesAccordion group="independent" title="Códigos independientes" rows={codePages.independent.items} total={codePages.independent.total} page={codePages.independent.page} onPageChange={value=>setMedPages(p=>({...p,independent:value}))} expanded={medOpen.independent} onToggle={()=>setMedOpen(p=>({...p,independent:!p.independent}))} busy={busy} toggleCode={toggleCode} copyCodeClaimUrl={copyCodeClaimUrl} medicalClaimUrl={medicalClaimUrl} picked={picked} onPick={togglePicked}/>
         </div>}
       </section>
 

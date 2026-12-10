@@ -51,6 +51,9 @@ export function registerArtifactFolderRoutes(app: any) {
       c.env.DB.prepare(`INSERT INTO artifact_inventory_events(artifact_id,action,actor,previous_value)
         SELECT m.artifact_id,'folder_changed',?,f.name FROM artifact_folder_members m
         JOIN artifact_folders f ON f.id=m.folder_id WHERE f.id=?`).bind(c.get('adminUserId'),id),
+      c.env.DB.prepare(`INSERT INTO medical_code_folder_events(medical_code_id,actor,previous_folder)
+        SELECT m.medical_code_id,?,f.name FROM medical_code_folder_members m
+        JOIN artifact_folders f ON f.id=m.folder_id WHERE f.id=?`).bind(c.get('adminUserId'),id),
       c.env.DB.prepare('DELETE FROM artifact_folders WHERE id=?').bind(id),
     ])
     return c.json({ ok: true })
