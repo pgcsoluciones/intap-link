@@ -70,7 +70,8 @@ shasum -a 256 "$LOG/intap_db_preview.before.sql" > "$LOG/d1-backup.sha256"
 
 # Wrangler aplica únicamente las migraciones pendientes declaradas en migrations-preview.
 run "$WRANGLER" d1 migrations list intap_db_preview --remote --config wrangler.preview.toml
-run "$WRANGLER" d1 migrations apply intap_db_preview --remote --config wrangler.preview.toml --yes
+# Wrangler 3.114.17 does not support --yes; preserve its interactive Preview confirmation.
+run "$WRANGLER" d1 migrations apply intap_db_preview --remote --config wrangler.preview.toml
 
 cd "$ROOT"
 run "$WRANGLER" pages deploy app/dist --project-name intap-web2 --branch "$PAGES_BRANCH" 2>&1 | tee "$LOG/app-pages.log"
