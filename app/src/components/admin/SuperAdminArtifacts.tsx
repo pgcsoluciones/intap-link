@@ -138,6 +138,7 @@ export default function SuperAdminArtifacts() {
   const [folders, setFolders] = useState<InventoryFolder[]>([])
   const [folder, setFolder] = useState('')
   const [folderName, setFolderName] = useState('')
+  const [generationFolder, setGenerationFolder] = useState('')
   const [moveFolder, setMoveFolder] = useState('')
   const [picked, setPicked] = useState<string[]>([])
   const [folderBusy, setFolderBusy] = useState(false)
@@ -256,6 +257,7 @@ export default function SuperAdminArtifacts() {
       if (!response.ok) throw new Error(response.error || 'No se pudo actualizar la carpeta.')
       if (action === 'delete') {
         setFolder('')
+        if (generationFolder === folder) setGenerationFolder('')
         if (moveFolder === folder) setMoveFolder('')
         if (appliedFilters.current.folder === folder) appliedFilters.current = { ...appliedFilters.current, folder: '' }
       }
@@ -310,7 +312,8 @@ export default function SuperAdminArtifacts() {
           request_id:crypto.randomUUID(),
           quantity,
           product_type:productType,
-          expires_at:expiresAt || null
+          expires_at:expiresAt || null,
+          folder_id:generationFolder || null
         }
         sessionStorage.setItem(storageKey,JSON.stringify(payload))
       }
@@ -344,7 +347,7 @@ export default function SuperAdminArtifacts() {
 
       sessionStorage.removeItem(storageKey)
       setMessage(products.length+' kit(s) generados correctamente.')
-      await loadInventory()
+      await Promise.all([loadInventory(), loadFolders()])
     }catch(err){
       setError((err instanceof Error ? err.message : 'Generación no confirmada.')+
         ' Conserva esta sesión y reintenta la misma solicitud.')
@@ -586,6 +589,13 @@ export default function SuperAdminArtifacts() {
               {PRODUCT_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
             </select>
 
+            <label className="mt-5 block text-xs font-black text-slate-600">
+              Carpeta del lote
+              <select value={generationFolder} onChange={event => setGenerationFolder(event.target.value)} className="mt-2 block w-full min-w-0 rounded-xl border p-2">
+                <option value="">Sin clasificar</option>
+                {folders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
             <label className="mt-5 block text-xs font-black text-slate-600">Vencimiento del código (opcional)</label>
             <input type="datetime-local" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} className="mt-2 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-emerald-400" />
             <p className="mt-2 text-xs leading-5 text-slate-400">Déjalo vacío si el código no debe vencer antes de ser utilizado.</p>

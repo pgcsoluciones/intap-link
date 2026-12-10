@@ -814,6 +814,10 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
 
   const productType = String(body?.product_type || 'other').trim().toLowerCase()
   const quantity = body?.quantity ?? 1
+  const folderId = body?.folder_id ?? null
+  if (folderId !== null && (typeof folderId !== 'string' || !folderId.trim() || folderId.length > 128)) {
+    return c.json({ ok: false, error: 'Carpeta inválida.' }, 400)
+  }
   const expiresAt = body?.expires_at || null
   const requestId = typeof body?.request_id === 'string'
     ? body.request_id.trim() : crypto.randomUUID()
@@ -831,7 +835,7 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
   }
 
   const fingerprint = JSON.stringify([
-    'base-kit-v1',productType,quantity,expiresAt
+    'base-kit-v1',productType,quantity,expiresAt,...(folderId ? [folderId] : [])
   ])
 
   const response = (products:any[],status:200|201) =>
@@ -845,6 +849,11 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
     if (previous.fingerprint !== fingerprint)
       return c.json({ok:false,error:'Solicitud ya utilizada.'},409)
     return response(JSON.parse(String(previous.response_json)),200)
+  }
+
+  if (folderId) {
+    const folder = await c.env.DB.prepare('SELECT id FROM artifact_folders WHERE id=?').bind(folderId).first()
+    if (!folder) return c.json({ ok: false, error: 'Carpeta no encontrada.' }, 404)
   }
 
   for(let attempt=0;attempt<3;attempt++){
@@ -885,6 +894,12 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
           'INSERT INTO artifact_base_kits(artifact_id) VALUES (?)'
         ).bind(id)
       )
+
+      if (folderId) {
+        statements.push(c.env.DB.prepare(
+          'INSERT INTO artifact_folder_members(artifact_id,folder_id) VALUES (?,?)'
+        ).bind(id,folderId))
+      }
 
       products.push({
         id,
