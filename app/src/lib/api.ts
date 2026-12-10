@@ -34,10 +34,10 @@ export async function apiGet<T = any>(path: string): Promise<T> {
   return res.json()
 }
 
-export async function apiPost<T = any>(path: string, body: unknown, idempotencyKey?: string): Promise<T> {
+export async function apiPost<T = any>(path: string, body: unknown): Promise<T> {
   const res = await fetch(buildApiUrl(path), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...delegatedFreeDemoHeaders(path), ...activeIntapTabHeaders(), ...kawmedGuestHeaders(path), ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
+    headers: { 'Content-Type': 'application/json', ...delegatedFreeDemoHeaders(path), ...activeIntapTabHeaders(), ...kawmedGuestHeaders(path) },
     credentials: 'include',
     body: JSON.stringify(body),
   })
