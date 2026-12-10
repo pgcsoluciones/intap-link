@@ -1,3 +1,4 @@
+import { baseKitRecords } from './base-kit-records'
 import { registerArtifactFolderRoutes } from './artifact-folders'
 import { kitRedirectPath, isKitDestination, parseKitPublicCode, kitBaseLinks } from './kit-destinations'
 import { readIntapSelection, matchesActiveIntapTab } from './intap-active-account'
@@ -896,17 +897,8 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
           "INSERT INTO artifact_activation_codes(id,artifact_id,activation_code_hash,status,expires_at,created_at) VALUES (?,?,?,?,?,datetime('now'))"
         ).bind(crypto.randomUUID(),id,activationHash,line === 'P' ? 'revoked' : 'active',expiresAt),
 
-        c.env.DB.prepare(
-          'INSERT INTO artifact_base_kits(artifact_id) VALUES (?)'
-        ).bind(id)
+        ...baseKitRecords(c.env.DB,id,modality,c.get('adminUserId'))
       )
-
-      statements.push(c.env.DB.prepare(
-        'INSERT INTO artifact_inventory_classification(artifact_id,modality,created_by) VALUES (?,?,?)'
-      ).bind(id,modality,c.get('adminUserId')),
-      c.env.DB.prepare(
-        "INSERT INTO artifact_inventory_events(artifact_id,action,actor,next_value) VALUES (?,'classified',?,?)"
-      ).bind(id,c.get('adminUserId'),modality))
       if (folderId) {
         statements.push(c.env.DB.prepare(
           "INSERT INTO artifact_inventory_events(artifact_id,action,actor,next_value) SELECT ?,'folder_changed',?,name FROM artifact_folders WHERE id=?"

@@ -637,5 +637,18 @@ for (const modality of ['free','plus','team']) {
 check(await post(route,{request_id:'invalid-modality-0001',modality:'unknown'}),400,'Modalidad desconocida')
 check(await request(inventory+'?modality=unknown'),400,'Filtro de modalidad inválido')
 
+const directPayload={request_id:'direct-sponsor-kit-0001',quantity:2,product_type:'card',batch_name:'Venta directa'}
+const direct=await post('/superadmin/sponsors/s1/generate-batch',directPayload)
+check(direct,201,'Generación directa de KIT patrocinados')
+assert(direct.body.data.codes.every(row=>row.kit_links.banks&&row.kit_links.reviews&&row.display_code.startsWith('P')))
+const directReplay=await post('/superadmin/sponsors/s1/generate-batch',directPayload)
+check(directReplay,200,'Recuperación idempotente del lote directo')
+assert.deepEqual(directReplay.body.data,direct.body.data)
+check(await post('/superadmin/sponsors/s2/generate-batch',directPayload),409,'Recibo de venta directa no reutilizable para otro patrocinador')
+const directBatch=await request(inventory+'/'+direct.body.data.codes[0].id+'/batch')
+check(directBatch,200,'Recuperación del lote directo desde Productos')
+assert.equal(directBatch.body.data.items.length,2)
+const directHistory=await request(inventory+'/'+direct.body.data.codes[0].id+'/history')
+assert(directHistory.body.data.some(event=>event.action==='sponsor_assigned'&&event.actor==='admin'))
 console.log('PASS: GENERACION HTTP KIT COMPLETA')
 db.close()
