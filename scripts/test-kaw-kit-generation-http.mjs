@@ -654,6 +654,8 @@ db.exec("ALTER TABLE sponsored_profiles ADD COLUMN profile_role TEXT; ALTER TABL
 const ownerKit='/me/sponsored-profile/kit/sponsored-profile'
 check(await request(ownerKit,{},null),401,'KIT patrocinado privado requiere sesión')
 check(await request(ownerKit,{},'admin'),404,'No leer KIT de otro titular')
+check(await request(ownerKit,{},'owner'),403,'Multicuenta patrocinada exige selección activa')
+db.exec("UPDATE users SET email='owner@example.test' WHERE id='owner'")
 const privateKit=await request(ownerKit,{},'owner')
 check(privateKit,200,'Patrocinado consulta su propio KIT')
 assert.equal(privateKit.body.data.id,artifactId)
