@@ -621,6 +621,7 @@ for (const modality of ['free','plus','team']) {
  const list=await request(inventory+'?modality='+modality)
  assert.equal(list.body.data.total,1)
  assert.equal(list.body.data.items[0].id,created.body.data.id)
+ check(await post('/superadmin/sponsors/s1/assign-artifacts',{public_codes:[created.body.data.public_code]}),409,'No desviar stock '+modality+' a patrocinio mediante asignación manual')
  check(await post(route,{...payload,modality:'standard'}),409,'Modalidad protegida por recibo')
  const path=inventory+'/'+created.body.data.id
  check(await post(path+'/delivery',{recipient:'Cliente prueba'},'admin'),400,'Entrega exige confirmación')

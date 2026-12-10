@@ -22,6 +22,7 @@ app.post('/api/v1/superadmin/sponsors/:id/assign-artifacts',requireSuperAdmin('s
     JOIN json_each(?) codes ON codes.value=a.public_code
     WHERE a.status IN ('available','unassigned') AND a.owner_user_id IS NULL
       AND a.profile_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM artifact_inventory_classification ic WHERE ic.artifact_id=a.id AND ic.modality<>'sponsored')
       ${stockOnly ? "AND EXISTS (SELECT 1 FROM artifact_display_identifiers di JOIN artifact_base_kits bk ON bk.artifact_id=di.artifact_id WHERE di.artifact_id=a.id AND di.product_line='P')" : ''}
       AND NOT EXISTS (SELECT 1 FROM sponsor_artifacts sa WHERE sa.artifact_id=a.id)
   `

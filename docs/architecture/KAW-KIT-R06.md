@@ -43,3 +43,5 @@ Migración aditiva 0158. Free, Plus y Team identifican el destino comercial del 
 El flujo directo de venta de Super Admin → Patrocinadores reutiliza la persistencia de KIT común, numeración P, recibo de fabricación, clasificación y auditoría de asignación en la misma transacción. Su reintento recupera el mismo lote desde la solicitud guardada en sesión. El Master distribuye los productos existentes, sin fabricar inventario adicional.
 
 El beneficiario administra su KIT físico desde Inicio del panel patrocinado y el panel anterior. El endpoint privado exige perfil exacto, titular, asociación activa, contexto multicuenta y correspondencia de patrocinador. Permite nombre/ubicación privados y reutilizar enlaces y QR, sin emitir códigos nuevos ni modificar destinos.
+
+La asignación manual de códigos no puede reclasificar stock nuevo Free, Plus, Team o estándar como patrocinado. Se conserva el flujo de inventario histórico sin clasificación y se exige disponibilidad del conjunto completo.
