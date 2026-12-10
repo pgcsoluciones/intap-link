@@ -49,6 +49,7 @@ run node scripts/test-kaw-kit-destinations.mjs
 run node scripts/test-kaw-kit-qr-lot.mjs
 run python3 scripts/test-kaw-kit-schema.py
 run node scripts/test-kaw-kit-r06-onboarding-contract.mjs
+run npx esbuild api/src/preview-free-entry.ts --bundle --platform=node --format=esm --target=node20 --external:cloudflare:* --outfile=/tmp/kawvo-ai-api.mjs
 run npx --yes --package=node@22.16.0 node scripts/test-kaw-kit-base-http.mjs
 run npx --yes --package=node@22.16.0 node scripts/test-kaw-kit-generation-http.mjs
 run npx tsc --noEmit -p api/tsconfig.json
