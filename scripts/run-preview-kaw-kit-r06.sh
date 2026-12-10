@@ -22,7 +22,7 @@ run git fetch "$REMOTE" "+refs/heads/$R06_BRANCH:refs/remotes/$REMOTE/$R06_BRANC
 git merge-base --is-ancestor "refs/remotes/$REMOTE/main" HEAD || fail 'La rama no contiene el main actual; revisar el PR antes del Preview.'
 run git diff --check "refs/remotes/$REMOTE/main...HEAD"
 
-CONFIG='api/wrangler.preview.toml'
+CONFIG="$ROOT/api/wrangler.preview.toml"
 grep -Fxq 'name = "intap-api-preview"' "$CONFIG" || fail 'El Worker no es intap-api-preview.'
 grep -Fxq 'database_name = "intap_db_preview"' "$CONFIG" || fail 'La D1 no es intap_db_preview.'
 grep -Fxq 'database_id = "e9f46214-623f-48da-af13-74198e12b222"' "$CONFIG" || fail 'El ID de D1 Preview cambió.'
