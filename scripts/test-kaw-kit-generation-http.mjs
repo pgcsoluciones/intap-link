@@ -583,6 +583,13 @@ check(await post(assignStock,{public_codes:sponsorCodes,stock_only:true}),200,'A
 assert.equal(count('sponsor_artifacts'),2)
 assert.equal(count('sponsor_batches'),1)
 assert.equal(count('admin_audit_log'),1)
+const historyPath=inventory+'/'+artifactId+'/history'
+check(await request(historyPath,{},null),401,'El historial requiere sesión')
+const history=await request(historyPath)
+check(history,200,'Historial individual')
+assert.equal(history.body.data.find(event=>event.action==='sponsor_assigned').actor,'admin')
+assert(history.body.data.some(event=>event.action==='created'))
+assert(!history.body.data.some(event=>event.action==='activated'))
 assert.equal((await request(inventory+'?sponsored_stock=1')).body.data.total,0)
 assert.equal((await request(inventory+'/'+artifactId)).body.data.activation_code_status,'active')
 check(await post('/superadmin/sponsors/s2/assign-artifacts',{public_codes:sponsorCodes,stock_only:true}),409,'No reasignar un KIT vinculado')

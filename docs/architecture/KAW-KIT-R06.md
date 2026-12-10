@@ -33,3 +33,5 @@ Los enlaces BK y RS de un KIT patrocinado resuelven al perfil publicado del bene
 ## Filtro de lote de fabricación
 
 En Productos y en el selector de KIT para Patrocinadores, escribe el código físico o público de cualquier integrante del lote. El filtro consulta el recibo de generación original y se combina con carpeta, tipo, disponibilidad y paginación. Los recibos de ampliación y los lotes comerciales de asignación tienen un propósito distinto y quedan fuera de este filtro. Los productos históricos sin recibo de generación siguen accesibles por su código individual.
+
+La ficha de Producto muestra la creación y activación cuando existe una fecha registrada, y las asignaciones respaldadas por auditoría con su operador y lote comercial. Los eventos no se reconstruyen a partir de estados actuales. El registro de entrega, clasificación y cambios de estado se incorpora por separado.

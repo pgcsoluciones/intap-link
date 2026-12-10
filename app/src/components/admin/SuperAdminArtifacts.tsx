@@ -75,6 +75,9 @@ const CODE_LABELS: Record<CodeStatus, string> = {
   none: 'Sin código',
 }
 
+type ArtifactHistoryEvent = { id: string; action: string; at: string; actor?: string; batch?: string }
+const HISTORY_LABELS: Record<string, string> = { created: 'Generado', sponsor_assigned: 'Asignado a patrocinador', activated: 'Activado' }
+
 type InventoryFolder = { id: string; name: string; total: number }
 const FOLDERS_ENDPOINT = '/superadmin/artifact-folders'
 
@@ -146,6 +149,9 @@ export default function SuperAdminArtifacts() {
   const [folderBusy, setFolderBusy] = useState(false)
   const appliedFilters = useRef({query:'',status:'',product:'',destination:'',folder:'',manufacturingCode:'',pageSize:PAGE_SIZES[0]})
   const [selected, setSelected] = useState<ArtifactItem | null>(null)
+  const [history, setHistory] = useState<ArtifactHistoryEvent[]>([])
+  const [historyError, setHistoryError] = useState('')
+  const [historyLoading, setHistoryLoading] = useState(false)
   const detailDialog = useRef<HTMLDialogElement>(null)
   const detailRequest = useRef(0)
   const [exportingBatch, setExportingBatch] = useState(false)
@@ -462,6 +468,17 @@ export default function SuperAdminArtifacts() {
       const detail = json.data
       setSelected(detail)
       setSelectedProfileId(detail.profile_id || '')
+      setHistory([])
+      setHistoryError('')
+      setHistoryLoading(true)
+      void apiGet<{ok:boolean;data?:ArtifactHistoryEvent[]}>(`/superadmin/artifacts/${encodeURIComponent(id)}/history`)
+        .then(result => {
+          if (request !== detailRequest.current) return
+          if (!result.ok || !result.data) throw new Error('No se pudo cargar el historial.')
+          setHistory(result.data)
+        })
+        .catch(() => { if (request === detailRequest.current) setHistoryError('No se pudo cargar el historial.') })
+        .finally(() => { if (request === detailRequest.current) setHistoryLoading(false) })
     } catch (err) {
       if (request === detailRequest.current) {
         setError(err instanceof Error ? err.message : 'No se pudo abrir el producto.')
@@ -798,6 +815,23 @@ export default function SuperAdminArtifacts() {
             {error && <p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</p>}
             {message && <p role="status" className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">{message}</p>}
             <span role="status" className="sr-only">{copied ? 'Enlace copiado' : ''}</span>
+
+            <section className="mt-5 space-y-2" aria-labelledby="artifact-history-title">
+              <h3 id="artifact-history-title" className="text-lg font-black">Historial del dispositivo</h3>
+              {historyError && <p role="alert" className="text-sm text-red-700">{historyError}</p>}
+              {historyLoading && <p role="status" className="text-sm">Cargando historial…</p>}
+              {!historyLoading && !historyError && history.length === 0 && <p className="text-sm text-slate-500">Aún no hay eventos registrados.</p>}
+              <ol className="divide-y rounded-2xl border px-3">
+                {history.map(event => <li key={event.id} className="flex flex-wrap items-start justify-between gap-2 py-2 text-sm">
+                  <div className="min-w-0 break-words">
+                    <strong>{HISTORY_LABELS[event.action]}</strong>
+                    {event.batch && <p className="text-slate-600">{event.batch}</p>}
+                    {event.actor && <p className="break-all text-xs text-slate-500">Operador {event.actor}</p>}
+                  </div>
+                  <span className="text-xs text-slate-500">{formatDate(event.at)}</span>
+                </li>)}
+              </ol>
+            </section>
 
             <section className="mt-5 space-y-3" aria-labelledby="artifact-links-title">
               <h3 id="artifact-links-title" className="text-lg font-black">{selected.kit_links ? 'Enlaces del kit' : 'Enlace permanente'}</h3>

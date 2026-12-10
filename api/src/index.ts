@@ -1209,6 +1209,39 @@ app.get('/api/v1/superadmin/artifacts/:id', requireSuperAdmin('viewer'), async (
   return c.json({ ok: true, data: normalizeSuperAdminArtifact(c, row) })
 })
 
+app.get('/api/v1/superadmin/artifacts/:id/history', requireSuperAdmin('viewer'), async (c) => {
+  const id = c.req.param('id')
+  const artifact = await c.env.DB.prepare(`
+    SELECT public_code, created_at, activated_at
+    FROM intap_artifacts WHERE id=?
+  `).bind(id).first<{ public_code: string; created_at: string | null; activated_at: string | null }>()
+  if (!artifact) return c.json({ok:false,error:'Producto no encontrado.'},404)
+  const assignments = await c.env.DB.prepare(`
+    SELECT l.id, l.created_at, l.admin_user_id, l.target_id AS sponsor_batch_id,
+           b.name AS sponsor_batch_name
+    FROM admin_audit_log l
+    LEFT JOIN sponsor_batches b ON b.id=l.target_id
+    WHERE l.action='sponsor_artifacts_assigned' AND l.target_type='sponsor_batch'
+      AND instr(l.after_json,json_quote(?))>0
+      AND EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(l.after_json) THEN l.after_json ELSE '{}' END,'$.public_codes') code WHERE code.value=?
+      )
+    ORDER BY l.created_at DESC,l.id DESC
+  `).bind(artifact.public_code,artifact.public_code).all<{
+    id: string; created_at: string; admin_user_id: string; sponsor_batch_id: string; sponsor_batch_name: string | null
+  }>()
+  const events: Array<{ id: string; action: string; at: string; actor?: string; batch?: string }> =
+    assignments.results.map(row => ({
+      id: row.id, action: 'sponsor_assigned', at: row.created_at, actor: row.admin_user_id,
+      batch: row.sponsor_batch_name ?? row.sponsor_batch_id,
+    }))
+  if (artifact.created_at) events.push({id:'created',action:'created',at:artifact.created_at})
+  if (artifact.activated_at) events.push({id:'activated',action:'activated',at:artifact.activated_at})
+  const eventOrder: Record<string, number> = { created: 0, sponsor_assigned: 1, activated: 2 }
+  events.sort((left,right) => right.at.localeCompare(left.at) || eventOrder[right.action] - eventOrder[left.action] || right.id.localeCompare(left.id))
+  return c.json({ok:true,data:events},200,{'Cache-Control':'no-store'})
+})
+
 app.get('/api/v1/superadmin/artifacts/:id/batch', requireSuperAdmin('viewer'), async (c) => {
   const id = c.req.param('id')
   // Recover membership from the same receipt committed atomically with the artifacts.
