@@ -1,3 +1,4 @@
+import { medicalBaseKitRecords } from './base-kit-records'
 import app from './index'
 import { requireSuperAdmin } from './lib/admin-auth'
 import { cookieNames } from './lib/cookies'
@@ -283,9 +284,11 @@ app.post('/api/v1/superadmin/kawmed/batches',requireSuperAdmin('super_admin'),as
   codes.forEach((item,i)=>{item.display_code=shortLabel(startLabel+i+1);item.physical_sequence=startLabel+i+1})
   const statements:any[]=[c.env.DB.prepare('INSERT INTO medical_code_batches(id,program_id,name,quantity,notes,created_by_admin_user_id) VALUES(?,?,?,?,?,?)').bind(id,programId||null,name,quantity,clean(body.notes,500),adminId||null)]
   for(const item of codes){statements.push(c.env.DB.prepare("INSERT INTO medical_access_codes(id,code,batch_id,program_id,station_number,status,created_by_admin_user_id) VALUES(?,?,?,?,?,'available',?)").bind(item.id,item.code,id,programId||null,item.station_number,adminId||null));statements.push(c.env.DB.prepare('INSERT INTO medical_display_identifiers(medical_code_id,display_code,sequence_number) VALUES(?,?,?)').bind(item.id,item.display_code,item.physical_sequence));if(folderId){statements.push(c.env.DB.prepare('INSERT INTO medical_code_folder_members(medical_code_id,folder_id) VALUES (?,?)').bind(item.id,folderId),c.env.DB.prepare("INSERT INTO medical_code_folder_events(medical_code_id,actor,next_folder) SELECT ?,?,name FROM artifact_folders WHERE id=?").bind(item.id,adminId,folderId))}}
-  await c.env.DB.batch(statements)
+  for(const item of codes) statements.push(...medicalBaseKitRecords(c.env.DB,item.id,adminId))
   const appUrl=String(c.env.APP_URL||'https://app.intaprd.com').replace(/\/$/,'')
-  return c.json({ok:true,data:{batch_id:id,name,quantity,sponsored:Boolean(programId),codes:codes.map(x=>({code:x.code,station_number:x.station_number,display_code:x.display_code,claim_url:appUrl+'/claim/kawmed?code='+encodeURIComponent(x.code)}))}},201)
+  const receipt={ok:true,data:{batch_id:id,name,quantity,sponsored:Boolean(programId),codes:codes.map(x=>({code:x.code,station_number:x.station_number,display_code:x.display_code,claim_url:appUrl+'/claim/kawmed?code='+encodeURIComponent(x.code)}))}}
+  await c.env.DB.batch(statements)
+  return c.json(receipt,201)
 })
 
 app.patch('/api/v1/superadmin/kawmed/codes/:code/status',requireSuperAdmin('super_admin'),async(c:any)=>{
