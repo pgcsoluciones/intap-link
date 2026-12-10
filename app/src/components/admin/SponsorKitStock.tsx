@@ -3,7 +3,8 @@ import { apiGet, apiPost } from '../../lib/api'
 
 type StockItem = { id: string; display_code: string; public_code: string; product_type: string }
 type Folder = { id: string; name: string }
-const size = 25
+const productLabels: Record<string, string> = { keychain: 'Llavero', card: 'Tarjeta', qr: 'QR', ping: 'Ping', bracelet: 'Pulsera', stand: 'Estación', other: 'Otro' }
+const pageSizes = [25, 50, 100]
 
 export default function SponsorKitStock({ sponsorId, sponsorName, onAssigned }: {
   sponsorId: string
@@ -13,7 +14,9 @@ export default function SponsorKitStock({ sponsorId, sponsorName, onAssigned }: 
   const [folders, setFolders] = useState<Folder[]>([])
   const [folder, setFolder] = useState('')
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState({ query: '', folder: '' })
+  const [product, setProduct] = useState('')
+  const [size, setSize] = useState(pageSizes[0])
+  const [filter, setFilter] = useState({ query: '', folder: '', product: '' })
   const [selected, setSelected] = useState<string[]>([])
   const [items, setItems] = useState<StockItem[]>([])
   const [total, setTotal] = useState(0)
@@ -36,7 +39,7 @@ export default function SponsorKitStock({ sponsorId, sponsorName, onAssigned }: 
     let live = true
     setLoading(true)
     const params = new URLSearchParams({
-      sponsored_stock: '1', limit: String(size), offset: String(page * size), q: filter.query, folder: filter.folder
+      sponsored_stock: '1', limit: String(size), offset: String(page * size), q: filter.query, folder: filter.folder, product_type: filter.product
     })
     apiGet<{ ok: boolean; data?: { items: StockItem[]; total: number }; error?: string }>('/superadmin/artifacts?' + params)
       .then(result => {
@@ -53,7 +56,7 @@ export default function SponsorKitStock({ sponsorId, sponsorName, onAssigned }: 
       })
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [filter, page, revision])
+  }, [filter, page, revision, size])
 
   async function assign() {
     if (saving || loading || !selected.length) return
@@ -86,13 +89,17 @@ export default function SponsorKitStock({ sponsorId, sponsorName, onAssigned }: 
       event.preventDefault()
       setPage(0)
       setError('')
-      setFilter({query: query.trim(), folder})
+      setFilter({query: query.trim(), folder, product})
     }}>
       <input aria-label="Código físico o público" value={query} onChange={event => setQuery(event.target.value)} placeholder="Código físico o público" className="min-w-0 max-w-full rounded-xl border p-2" />
       <select aria-label="Carpeta" value={folder} onChange={event => setFolder(event.target.value)} className="min-w-0 max-w-full rounded-xl border p-2">
         <option value="">Todas las carpetas</option>
         <option value="unfiled">Sin clasificar</option>
         {folders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
+      <select aria-label="Tipo de dispositivo" value={product} onChange={event => setProduct(event.target.value)} className="min-w-0 max-w-full rounded-xl border p-2">
+        <option value="">Todos los dispositivos</option>
+        {Object.entries(productLabels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
       </select>
       <button disabled={saving} className="rounded-xl border px-3">Buscar</button>
     </form>
@@ -104,13 +111,19 @@ export default function SponsorKitStock({ sponsorId, sponsorName, onAssigned }: 
           onChange={event => setSelected(current => event.target.checked
             ? [...current, item.public_code]
             : current.filter(code => code !== item.public_code))} />
-        <span className="break-all"><strong>{item.display_code}</strong> · {item.public_code}</span>
+        <span className="break-all"><strong>{item.display_code}</strong> · {item.public_code} · {productLabels[item.product_type] || item.product_type}</span>
       </label></li>)}
       {!items.length && <li className="py-2 text-sm">No hay KIT disponibles para estos filtros.</li>}
     </ul>}
     <div className="mt-3 flex flex-wrap items-center gap-2">
       <button type="button" disabled={loading || saving || page === 0} onClick={() => setPage(page - 1)} className="rounded-xl border px-3 py-2 disabled:opacity-40">Anterior</button>
       <span className="text-sm">{total} disponibles</span>
+      <select aria-label="KIT por página" value={size} disabled={saving} onChange={event => {
+        setPage(0)
+        setSize(Number(event.target.value))
+      }} className="rounded-xl border p-2">
+        {pageSizes.map(value => <option key={value} value={value}>{value} por página</option>)}
+      </select>
       <button type="button" disabled={loading || saving || (page + 1) * size >= total} onClick={() => setPage(page + 1)} className="rounded-xl border px-3 py-2 disabled:opacity-40">Siguiente</button>
       <button type="button" disabled={saving || loading || !selected.length || selected.length > 500} onClick={() => void assign()} className="rounded-xl bg-slate-900 px-3 py-2 text-white disabled:opacity-40">Asignar {selected.length} a {sponsorName}</button>
     </div>
