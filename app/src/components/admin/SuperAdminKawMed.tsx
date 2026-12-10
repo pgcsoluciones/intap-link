@@ -259,16 +259,28 @@ export default function SuperAdminKawMed(){
     catch(err){notify('',err instanceof Error?err.message:'No se pudo mover la selección.')}
     finally{setBusy(false)}
   }
+  const pendingMedBatch=useRef<{payload:string;key:string}|null>(null)
+  const medBatchInFlight=useRef(false)
   async function generateBatch(){
+    if(medBatchInFlight.current)return
+    const payload=JSON.stringify(batch)
+    if(pendingMedBatch.current&&pendingMedBatch.current.payload!==payload){
+      notify('','Hay una solicitud pendiente. Restaura los datos originales y recupera el lote antes de generar otro.')
+      return
+    }
+    const request=pendingMedBatch.current??{payload,key:crypto.randomUUID()}
+    pendingMedBatch.current=request
+    medBatchInFlight.current=true
     setBusy(true);setGenerated([]);setGeneratedPage(1);setGeneratedExpanded(true);notify('')
     try{
-      const j:any=await apiPost('/superadmin/kawmed/batches',batch)
+      const j:any=await apiPost('/superadmin/kawmed/batches',batch,request.key)
+      if(j?.ok)pendingMedBatch.current=null
       if(!j?.ok)throw new Error(j?.error||'No se pudo generar el lote.')
       const rows=Array.isArray(j.data?.codes)?j.data.codes:[]
       setGenerated(rows)
       notify(rows.length+' códigos MED generados. '+(batch.program_id?'El lote quedó vinculado al programa patrocinado.':'El lote es KawMed independiente.'))
       await load()
-    }catch(e){notify('',e instanceof Error?e.message:'No se pudo generar el lote.')}finally{setBusy(false)}
+    }catch(e){notify('',e instanceof Error?e.message:'No se pudo generar el lote.')}finally{medBatchInFlight.current=false;setBusy(false)}
   }
   async function toggleCode(row:Code){
     if(row.status==='claimed')return
