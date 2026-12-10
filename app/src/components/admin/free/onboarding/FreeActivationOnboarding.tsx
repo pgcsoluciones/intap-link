@@ -256,7 +256,7 @@ export default function FreeActivationOnboarding() {
             <label className={label}>WhatsApp <span className="font-medium text-slate-500">(opcional)</span><input className={field} value={whatsapp} inputMode="tel" onChange={event => setWhatsapp(event.target.value)} placeholder="809 000 0000" /></label>
           </div>
           <FreeLocation embedded onSelectionChange={onLocationChange} />
-          <FreeQuickActions embedded ref={quickActions} />
+          <FreeQuickActions embedded ref={quickActions} selectedMapUrl={location.selected ? location.mapUrl : ''} />
           <button type="button" onClick={saveStepOne} disabled={busy} className="w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-extrabold text-white disabled:opacity-50">{busy ? 'Guardando…' : 'Continuar'}</button>
         </div>}
 

@@ -71,7 +71,7 @@ function isStarterValue(type: QuickActionType, value: string) {
 }
 
 export type FreeQuickActionsHandle = { save: () => Promise<boolean> }
-const FreeQuickActions = forwardRef<FreeQuickActionsHandle, { embedded?: boolean }>(function FreeQuickActions({ embedded = false }, ref) {
+const FreeQuickActions = forwardRef<FreeQuickActionsHandle, { embedded?: boolean; selectedMapUrl?: string }>(function FreeQuickActions({ embedded = false, selectedMapUrl }, ref) {
   const navigate = useNavigate()
   const [selected, setSelected] = useState<QuickActionType[]>([])
   const [values, setValues] = useState<Partial<Record<QuickActionType, string>>>({})
@@ -82,6 +82,10 @@ const FreeQuickActions = forwardRef<FreeQuickActionsHandle, { embedded?: boolean
   const [limitReached, setLimitReached] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [initialSelectedCount, setInitialSelectedCount] = useState(0)
+
+  useEffect(() => {
+    if (embedded && selectedMapUrl !== undefined) setValues(current => ({ ...current, location: selectedMapUrl }))
+  }, [embedded, selectedMapUrl])
 
   useEffect(() => {
     Promise.all([apiGet('/me/free/quick-actions'), apiGet('/me/contact')]).then(([json, contactJson]: any[]) => {
