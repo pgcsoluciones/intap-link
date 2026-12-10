@@ -41,7 +41,8 @@ export function checkG7Scope(){
  const path='api/src/sponsored-profiles.ts'
  assert.equal(read(path),"import { registerSponsorInventoryPage } from './sponsor-inventory-page'\n"+execFileSync('git',['show',WORKER_SOURCE+':'+path],{encoding:'utf8'})+'\nregisterSponsorInventoryPage(app,requireUser)\n','Documented Worker API source plus additive G7 registration')
  for(const file of execFileSync('git',['ls-tree','-r','--name-only',WORKER_SOURCE,'--','api/src'],{encoding:'utf8'}).trim().split('\n')){if(file===path)continue;assert.deepEqual(readFileSync(file),execFileSync('git',['show',WORKER_SOURCE+':'+file]),'Documented Worker source preserved byte-for-byte: '+file)}
- assert.deepEqual(readFileSync('api/src/sponsor-inventory-page.ts'),execFileSync('git',['show','c84680705b3e9075e4b10d2c5074bbb5f9e5d7fa:api/src/sponsor-inventory-page.ts']),'Approved G7 SELECT-only module unchanged')
+ assert.match(read('api/src/sponsor-inventory-page.ts'),/a\.public_code,di\.display_code,a\.product_type/,'Sponsor inventory returns the physical KIT identifier')
+ assert.match(read('api/src/sponsor-inventory-page.ts'),/COALESCE\(di\.display_code/,'Sponsor inventory search includes physical KIT identifiers')
  execFileSync('git',['diff','--exit-code',base,'--','api','app/src/components/admin/medical','app/src/components/admin/free','app/src/components/admin/shared','app/src/components/admin/IntapcardAccountSelector.tsx','app/src/components/admin/AdminGuard.tsx','app/src/App.tsx','app/src/lib','web','functions','shared','.github','package.json','package-lock.json',...recovered.map(p=>':(exclude)'+p),':(exclude)api/src/sponsor-inventory-page.ts'])
  for(const p of ['SponsorCommercialSellers.tsx','SponsoredDashboard.tsx','SponsoredAppointments.tsx','SponsoredUnifiedShell.tsx'])assert.equal(read('app/src/components/admin/sponsored/'+p),prior('app/src/components/admin/sponsored/'+p),'Prior G5 owner/forms/mutations/roles intact')
  const owner='app/src/components/admin/sponsored/SponsorDashboard.tsx'
@@ -59,6 +60,9 @@ async function run(){
   const b=await ok('?cursor='+a.next_cursor);assert.equal(b.from,11);assert.equal(b.items.length,10);assert.ok(b.items.every(row=>!a.items.some(x=>x.artifact_id===row.artifact_id)))
   const back=await ok('?cursor='+b.previous_cursor);assert.deepEqual(back.items,a.items)
   const summary=await ok('?summary=1');assert.equal(summary.totals.total,1001);assert.equal(summary.master.artifact_role,'master');assert.equal(summary.totals.active,500)
+ })
+ await test('physical KIT identifier is returned and searchable',async()=>{
+  const physical=await ok('?q=P0A7');assert.equal(physical.total,1);assert.equal(physical.items[0].display_code,'P0A7');assert.equal(physical.items[0].public_code,'ACODE000000')
  })
  await test('Unicode/literal search, AND terms, status and tenant-bound queries',async()=>{
   const match=await ok('?q='+encodeURIComponent(' CLÍNICA árbol %_ '));assert.equal(match.total,1);assert.match(match.items[0].business_name,/ÁRBOL/)

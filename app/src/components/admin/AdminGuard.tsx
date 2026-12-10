@@ -56,6 +56,9 @@ function interruptedFreeOnboardingRoute(data: any): string | null {
 
   const template = readTemplateData(data?.templateData ?? data?.template_data)
   if (template.team_member === true || String(template.team_member || '').toLowerCase() === 'true') return null
+  const physicalFlow = readTemplateData(template.physical_activation_onboarding)
+  if (physicalFlow.version === 1 && physicalFlow.status === 'complete') return null
+  if (physicalFlow.version === 1 && physicalFlow.status === 'in_progress') return '/admin/free/onboarding/quick'
 
   const slug = String(data?.slug || '').trim().toLowerCase()
   if (!slug.startsWith('kawvo-')) return null
@@ -110,6 +113,21 @@ export default function AdminGuard({ children, requireProfile = true, planScope 
       // silently activate another dashboard because of a remembered sponsor,
       // medical profile, or a stale URL in another browser tab.
       const loggedInEmail = String(json.data?.email||'').trim().toLowerCase()
+
+      // A valid server-side scan intent keeps this activation route ahead of
+      // the role home redirect after a returning user signs in.
+      const scanActivationEntry = location.pathname === '/admin/artifacts/activate' &&
+        new URLSearchParams(location.search).get('scan') === '1'
+      let hasVerifiedScanActivation = false
+      if (scanActivationEntry) {
+        const pendingScan: any = await apiGet('/me/artifacts/scan/pending')
+          .catch(() => ({ ok: false }))
+        const pendingCode = String(pendingScan?.data?.public_code || '').trim().toUpperCase()
+        hasVerifiedScanActivation = Boolean(
+          pendingScan?.ok &&
+          /^[A-Z2-9]{8,24}$/.test(pendingCode)
+        )
+      }
       if (loggedInEmail === 'intapcard@gmail.com' && location.pathname !== '/admin/accounts') {
         const selected:any = await apiGet('/me/intapcard/active-account').catch(()=>({ok:false}))
         const active = selected?.ok ? selected.data?.active : null
@@ -125,6 +143,7 @@ export default function AdminGuard({ children, requireProfile = true, planScope 
         const path = location.pathname
         const kind=String(active.kind||'')
         const allowed = (
+          hasVerifiedScanActivation ||
           (kind==='medical' && (path==='/admin/medical'||path.startsWith('/admin/medical/')) && !path.startsWith('/admin/medical/demo')) ||
           (kind==='medical_master' && (path==='/admin/sponsor/kawmed'||(path==='/admin/medical/agenda'&&new URLSearchParams(location.search).get('scope')==='sponsor_master'))) ||
           (kind==='sponsor' && (path==='/admin/sponsor'||(path==='/admin/sponsored/agenda'&&new URLSearchParams(location.search).get('scope')==='master'))) ||
@@ -194,11 +213,11 @@ export default function AdminGuard({ children, requireProfile = true, planScope 
         const insideSponsored = path === '/admin/sponsored' || path.startsWith('/admin/sponsored/')
         const genericEntry = path === '/admin' || path === '/' || path === '/admin/free/onboarding/welcome'
 
-        if (kind === 'sponsor' && !insideSponsor) {
+        if (kind === 'sponsor' && !insideSponsor && !hasVerifiedScanActivation) {
           navigate(route, { replace:true })
           return
         }
-        if (kind === 'sponsored' && !insideSponsored) {
+        if (kind === 'sponsored' && !insideSponsored && !hasVerifiedScanActivation) {
           navigate(route, { replace:true })
           return
         }

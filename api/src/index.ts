@@ -1,3 +1,7 @@
+import { resolveOwnedSponsoredProfile } from './sponsored-profile-scope'
+import { sponsoredMultiProfileAccess } from './sponsored-multiprofile-access'
+import { baseKitRecords } from './base-kit-records'
+import { registerArtifactFolderRoutes } from './artifact-folders'
 import { kitRedirectPath, isKitDestination, parseKitPublicCode, kitBaseLinks } from './kit-destinations'
 import { readIntapSelection, matchesActiveIntapTab } from './intap-active-account'
 import { registerLinkReviewRoutes } from './reviews/link-adapter'
@@ -24,6 +28,7 @@ import {
   isPublicCodeShape,
   normalizeActivationCode,
   publicArtifactUrl,
+  physicalArtifactCode,
 } from './artifacts'
 
 type Bindings = {
@@ -328,6 +333,7 @@ const requireAdmin = async (c: any, next: any) => {
   const userEmail = String((userRow as any).email || '').trim().toLowerCase()
   if (!adminList.includes(userEmail)) return c.json({ ok: false, error: 'Forbidden' }, 403)
 
+  c.set('adminUserId', String((session as any).user_id))
   await next()
 }
 
@@ -762,13 +768,14 @@ app.post('/api/v1/public/artifacts/identify', async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT a.public_code, a.product_type, a.status, a.owner_user_id,
+    `SELECT a.public_code, a.product_type, a.status, a.owner_user_id, ic.modality,
             CASE
               WHEN ac.id IS NULL THEN 'none'
               WHEN ac.status = 'active' AND ac.expires_at IS NOT NULL AND ac.expires_at <= datetime('now') THEN 'expired'
               ELSE ac.status
             END AS activation_code_status
        FROM intap_artifacts a
+       LEFT JOIN artifact_inventory_classification ic ON ic.artifact_id=a.id
        LEFT JOIN artifact_activation_codes ac
          ON ac.id = (
            SELECT ac2.id FROM artifact_activation_codes ac2
@@ -792,6 +799,7 @@ app.post('/api/v1/public/artifacts/identify', async (c) => {
     data: {
       public_code: artifact.public_code,
       product_type: artifact.product_type,
+      activation_mode: artifact.modality === 'team' ? 'team' : artifact.modality === 'sponsor_master' ? 'sponsor_master' : 'independent',
       status: 'available',
     },
   })
@@ -811,7 +819,16 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
   catch { return c.json({ok:false,error:'JSON inválido.'},400) }
 
   const productType = String(body?.product_type || 'other').trim().toLowerCase()
+  const modality = body?.modality ?? 'standard'
+  if (!['standard','free','plus','team','sponsored'].includes(modality)) {
+    return c.json({ ok: false, error: 'Modalidad inválida.' }, 400)
+  }
+  const line = modality === 'sponsored' ? 'P' : 'L'
   const quantity = body?.quantity ?? 1
+  const folderId = body?.folder_id ?? null
+  if (folderId !== null && (typeof folderId !== 'string' || !folderId.trim() || folderId.length > 128)) {
+    return c.json({ ok: false, error: 'Carpeta inválida.' }, 400)
+  }
   const expiresAt = body?.expires_at || null
   const requestId = typeof body?.request_id === 'string'
     ? body.request_id.trim() : crypto.randomUUID()
@@ -829,7 +846,7 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
   }
 
   const fingerprint = JSON.stringify([
-    'base-kit-v1',productType,quantity,expiresAt
+    'base-kit-v1',productType,quantity,expiresAt,...(folderId ? [folderId] : []),...(modality !== 'standard' ? [{ modality }] : [])
   ])
 
   const response = (products:any[],status:200|201) =>
@@ -845,10 +862,15 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
     return response(JSON.parse(String(previous.response_json)),200)
   }
 
+  if (folderId) {
+    const folder = await c.env.DB.prepare('SELECT id FROM artifact_folders WHERE id=?').bind(folderId).first()
+    if (!folder) return c.json({ ok: false, error: 'Carpeta no encontrada.' }, 404)
+  }
+
   for(let attempt=0;attempt<3;attempt++){
     const last = await c.env.DB.prepare(
-      "SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line='L'"
-    ).first()
+      "SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line=?"
+    ).bind(line).first()
 
     const first = Number(last?.last || 0)+1
 
@@ -863,15 +885,7 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
       const publicCode=generateHumanCode(10)
       const activationHash=await hashActivationCode(generateHumanCode(20))
       const seq=first+i
-      const alphabet='0123456789ABCDEFGHJKLMNPQRSTUVWXYZ'
-      let v=seq+340,part=''
-
-      for(let j=0;j<3;j++){
-        part=alphabet[v%alphabet.length]+part
-        v=Math.floor(v/alphabet.length)
-      }
-
-      const displayCode='L'+part
+      const displayCode=physicalArtifactCode(line,seq)
       const publicUrl=publicArtifactUrl(artifactWebOrigin(c),publicCode)
 
       statements.push(
@@ -880,23 +894,30 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
         ).bind(id,publicCode,productType),
 
         c.env.DB.prepare(
-          "INSERT INTO artifact_display_identifiers(artifact_id,display_code,product_line,sequence_number) VALUES (?,?,'L',?)"
-        ).bind(id,displayCode,seq),
+          "INSERT INTO artifact_display_identifiers(artifact_id,display_code,product_line,sequence_number) VALUES (?,?,?,?)"
+        ).bind(id,displayCode,line,seq),
 
         c.env.DB.prepare(
-          "INSERT INTO artifact_activation_codes(id,artifact_id,activation_code_hash,status,expires_at,created_at) VALUES (?,?,?,'active',?,datetime('now'))"
-        ).bind(crypto.randomUUID(),id,activationHash,expiresAt),
+          "INSERT INTO artifact_activation_codes(id,artifact_id,activation_code_hash,status,expires_at,created_at) VALUES (?,?,?,?,?,datetime('now'))"
+        ).bind(crypto.randomUUID(),id,activationHash,line === 'P' ? 'revoked' : 'active',expiresAt),
 
-        c.env.DB.prepare(
-          'INSERT INTO artifact_base_kits(artifact_id) VALUES (?)'
-        ).bind(id)
+        ...baseKitRecords(c.env.DB,id,modality,c.get('adminUserId'))
       )
+      if (folderId) {
+        statements.push(c.env.DB.prepare(
+          "INSERT INTO artifact_inventory_events(artifact_id,action,actor,next_value) SELECT ?,'folder_changed',?,name FROM artifact_folders WHERE id=?"
+        ).bind(id,c.get('adminUserId'),folderId))
+        statements.push(c.env.DB.prepare(
+          'INSERT INTO artifact_folder_members(artifact_id,folder_id) VALUES (?,?)'
+        ).bind(id,folderId))
+      }
 
       products.push({
         id,
         public_code:publicCode,
         display_code:displayCode,
         product_type:productType,
+        ...(modality !== 'standard' ? {modality} : {}),
         status:'available',
         public_url:publicUrl,
         kit_links:kitBaseLinks(publicUrl)
@@ -958,8 +979,46 @@ app.get('/api/v1/public/artifacts/:publicCode/resolve', async (c) => {
   if (parsed.destination && !artifact.base_kit_id) {
     return c.json({ ok: false, error: 'Enlace no encontrado.' }, 404)
   }
+  // Master ownership is accredited by sponsor membership, not a normal artifact claim.
+  // Resolve complementary links only for the current, exact, published Master association.
+  if (parsed.destination && artifact.base_kit_id && !artifact.profile_id && !['suspended','revoked'].includes(String(artifact.status)) && (await c.env.DB.prepare("SELECT 1 FROM artifact_inventory_classification ic JOIN intap_artifacts a ON a.id=ic.artifact_id WHERE a.public_code=? AND ic.modality='sponsor_master'").bind(publicCode).first())) {
+    const master = await c.env.DB.prepare(`
+      SELECT sp.id,sp.username FROM intap_artifacts a
+      JOIN artifact_inventory_classification ic ON ic.artifact_id=a.id AND ic.modality='sponsor_master'
+      JOIN sponsor_artifacts sa ON sa.artifact_id=a.id AND sa.artifact_role='master' AND sa.status<>'inactive'
+      JOIN sponsor_tenants st ON st.id=sa.sponsor_id AND st.master_artifact_id=a.id
+      JOIN sponsored_profiles sp ON sp.sponsor_id=st.id AND sp.profile_role='sponsor_owner'
+      JOIN sponsor_members sm ON sm.sponsor_id=st.id AND sm.user_id=sp.user_id AND sm.role='owner' AND sm.status='active'
+      WHERE a.public_code=? AND a.status NOT IN ('suspended','revoked')
+        AND sp.status='published' AND sp.username IS NOT NULL AND sp.username<>''
+      LIMIT 1
+    `).bind(publicCode).first<{id:string;username:string}>()
+    if (master) return c.json({ok:true,data:{public_code:publicCode,profile_id:master.id,redirect_path:'/p'+kitRedirectPath(master.username,parsed.destination)}},200,{'Cache-Control':'no-store, no-cache, must-revalidate, max-age=0'})
+  }
   if (!['activated'].includes(String(artifact.status))) {
     return c.json({ ok: false, error: 'Artefacto no disponible.' }, 410)
+  }
+  if (parsed.destination && !artifact.profile_id) {
+    const sponsored = await c.env.DB.prepare(`
+      SELECT sp.id, sp.username FROM intap_artifacts a
+      JOIN sponsor_artifacts sa ON sa.artifact_id=a.id
+      JOIN sponsored_profiles sp ON sp.id=sa.sponsored_profile_id
+        AND sp.artifact_id=a.id AND sp.sponsor_id=sa.sponsor_id AND sp.user_id=a.owner_user_id
+      WHERE a.public_code=? AND a.status='activated'
+        AND sa.status='activated' AND sa.artifact_role='beneficiary'
+        AND sp.status='published' AND sp.username IS NOT NULL AND sp.username<>''
+      LIMIT 1
+    `).bind(publicCode).first<{id:string;username:string}>()
+    if (sponsored) {
+      return c.json({
+        ok: true,
+        data: {
+          public_code: publicCode,
+          profile_id: sponsored.id,
+          redirect_path: '/p' + kitRedirectPath(sponsored.username, parsed.destination),
+        },
+      }, 200, { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' })
+    }
   }
   if (!artifact.profile_id || !artifact.slug) {
     return c.json({ ok: false, error: 'Este producto todavía no tiene un perfil vinculado.', reason: 'PROFILE_NOT_LINKED' }, 409)
@@ -998,6 +1057,7 @@ function normalizeSuperAdminArtifact(c: any, row: any) {
     display_code: row.display_code ?? null,
     product_type: row.product_type,
     destination: row.destination || 'profile',
+    modality: row.modality ?? null,
     kit_bound: Number(row.kit_bound) === 1,
     status: row.status,
     owner_user_id: row.owner_user_id ?? null,
@@ -1023,6 +1083,7 @@ function normalizeSuperAdminArtifact(c: any, row: any) {
 const SUPERADMIN_ARTIFACT_SELECT = `
   SELECT
     a.id, a.public_code, di.display_code, a.product_type, a.status,
+    (SELECT modality FROM artifact_inventory_classification WHERE artifact_id=a.id) AS modality,
     COALESCE(km.destination,'profile') AS destination,
     bk.artifact_id AS base_kit_id,
     CASE WHEN km.artifact_id IS NOT NULL OR bk.artifact_id IS NOT NULL THEN 1 ELSE 0 END AS kit_bound,
@@ -1056,6 +1117,22 @@ const SUPERADMIN_ARTIFACT_SELECT = `
   LEFT JOIN artifact_activation_claims cl ON cl.artifact_id = a.id
 `
 
+registerArtifactFolderRoutes(app)
+
+function artifactBatchReceipt(db: D1Database, id: string, manufacturingOnly = false) {
+  return db.prepare(`
+    SELECT r.response_json
+    FROM artifact_kit_requests r
+    WHERE (? = 0 OR json_extract(r.fingerprint, '$[0]') = 'base-kit-v1')
+      AND instr(r.response_json, json_quote(?)) > 0
+      AND EXISTS (
+        SELECT 1 FROM json_each(r.response_json) member
+        WHERE json_extract(member.value, '$.id') = ?
+      )
+    LIMIT 1
+  `).bind(manufacturingOnly ? 1 : 0, id, id).first<{ response_json: string }>()
+}
+
 app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) => {
   const rawLimit = Number(c.req.query('limit') || '100')
   const rawOffset = Number(c.req.query('offset') || '0')
@@ -1066,6 +1143,10 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
   const offset = rawOffset
   const productType = String(c.req.query('product_type') || '').trim()
   const status = String(c.req.query('status') || '').trim().toLowerCase()
+  const destination = String(c.req.query('destination') || '').trim()
+  if (destination && !isKitDestination(destination)) {
+    return c.json({ ok: false, error: 'Destino inválido.' }, 400)
+  }
   const q = String(c.req.query('q') || '').trim()
   if (productType && !(ARTIFACT_PRODUCT_TYPES as readonly string[]).includes(productType)) {
     return c.json({ ok: false, error: 'Tipo de producto inválido.' }, 400)
@@ -1079,6 +1160,48 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
   const bindings: unknown[] = []
   if (status) { conditions.push('a.status = ?'); bindings.push(status) }
   if (productType) { conditions.push('a.product_type = ?'); bindings.push(productType) }
+  if (destination) {
+    conditions.push("(COALESCE(km.destination, 'profile') = ? OR bk.artifact_id IS NOT NULL)")
+    bindings.push(destination)
+  }
+  if (c.req.query('sponsored_stock') === '1') {
+    conditions.push(`di.product_line='P' AND bk.artifact_id IS NOT NULL
+      AND a.status IN ('available','unassigned') AND a.owner_user_id IS NULL AND a.profile_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM sponsor_artifacts WHERE artifact_id=a.id)`)
+  }
+  const modality = c.req.query('modality')
+  if (modality) {
+    if (!['standard','free','plus','team','sponsored','sponsor_master','unclassified'].includes(modality)) {
+      return c.json({ok:false,error:'Modalidad inválida.'},400)
+    }
+    if (modality === 'unclassified') conditions.push('NOT EXISTS (SELECT 1 FROM artifact_inventory_classification WHERE artifact_id=a.id)')
+    else {
+      conditions.push('EXISTS (SELECT 1 FROM artifact_inventory_classification WHERE artifact_id=a.id AND modality=?)')
+      bindings.push(modality)
+    }
+  }
+  const folder = c.req.query('folder')
+  if (folder === 'unfiled') {
+    conditions.push('NOT EXISTS (SELECT 1 FROM artifact_folder_members WHERE artifact_id=a.id)')
+  } else if (folder) {
+    if (folder.length > 128) return c.json({ ok: false, error: 'Carpeta inválida.' }, 400)
+    conditions.push('EXISTS (SELECT 1 FROM artifact_folder_members WHERE artifact_id=a.id AND folder_id=?)')
+    bindings.push(folder)
+  }
+  const batchCode = String(c.req.query('manufacturing_code') || '').trim().toUpperCase()
+  if (batchCode) {
+    if (!isPublicCodeShape(batchCode) && !/^[A-Z0-9]{4}$/.test(batchCode)) {
+      return c.json({ ok: false, error: 'Ingresa un código físico o público del lote.' }, 400)
+    }
+    const member = await c.env.DB.prepare(`
+      SELECT a.id FROM intap_artifacts a
+      LEFT JOIN artifact_display_identifiers di ON di.artifact_id=a.id
+      WHERE a.public_code=? OR di.display_code=? LIMIT 1
+    `).bind(batchCode,batchCode).first<{id:string}>()
+    const receipt = member && await artifactBatchReceipt(c.env.DB, member.id, true)
+    conditions.push("a.id IN (SELECT json_extract(value, '$.id') FROM json_each(?))")
+    bindings.push(receipt?.response_json ?? '[]')
+  }
   const parsed = parseKitPublicCode(q)
   if (parsed?.destination) {
     conditions.push('a.public_code = ? AND bk.artifact_id IS NOT NULL')
@@ -1096,6 +1219,7 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
     ).bind(...bindings, limit, offset).all(),
     c.env.DB.prepare(`SELECT COUNT(*) AS total FROM intap_artifacts a
       LEFT JOIN artifact_display_identifiers di ON di.artifact_id = a.id
+      LEFT JOIN artifact_kit_metadata km ON km.artifact_id = a.id
       LEFT JOIN artifact_base_kits bk ON bk.artifact_id = a.id
       LEFT JOIN users u ON u.id = a.owner_user_id
       LEFT JOIN profiles p ON p.id = a.profile_id` + where).bind(...bindings).first<{total:number}>(),
@@ -1121,19 +1245,68 @@ app.get('/api/v1/superadmin/artifacts/:id', requireSuperAdmin('viewer'), async (
   return c.json({ ok: true, data: normalizeSuperAdminArtifact(c, row) })
 })
 
+app.get('/api/v1/superadmin/artifacts/:id/history', requireSuperAdmin('viewer'), async (c) => {
+  const id = c.req.param('id')
+  const artifact = await c.env.DB.prepare(`
+    SELECT public_code, created_at, activated_at
+    FROM intap_artifacts WHERE id=?
+  `).bind(id).first<{ public_code: string; created_at: string | null; activated_at: string | null }>()
+  if (!artifact) return c.json({ok:false,error:'Producto no encontrado.'},404)
+  const assignments = await c.env.DB.prepare(`
+    SELECT l.id, l.created_at, l.admin_user_id, l.target_id AS sponsor_batch_id,
+           b.name AS sponsor_batch_name
+    FROM admin_audit_log l
+    LEFT JOIN sponsor_batches b ON b.id=l.target_id
+    WHERE l.action='sponsor_artifacts_assigned' AND l.target_type='sponsor_batch'
+      AND instr(l.after_json,json_quote(?))>0
+      AND EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(l.after_json) THEN l.after_json ELSE '{}' END,'$.public_codes') code WHERE code.value=?
+      )
+    ORDER BY l.created_at DESC,l.id DESC
+  `).bind(artifact.public_code,artifact.public_code).all<{
+    id: string; created_at: string; admin_user_id: string; sponsor_batch_id: string; sponsor_batch_name: string | null
+  }>()
+  const events: Array<{ id: string; action: string; at: string; actor?: string; batch?: string; previous?: string|null; next?: string|null }> =
+    assignments.results.map(row => ({
+      id: row.id, action: 'sponsor_assigned', at: row.created_at, actor: row.admin_user_id,
+      batch: row.sponsor_batch_name ?? row.sponsor_batch_id,
+    }))
+  if (artifact.created_at) events.push({id:'created',action:'created',at:artifact.created_at})
+  if (artifact.activated_at) events.push({id:'activated',action:'activated',at:artifact.activated_at})
+  const recorded = await c.env.DB.prepare(
+    'SELECT id,action,actor,previous_value,next_value,created_at FROM artifact_inventory_events WHERE artifact_id=? ORDER BY id DESC'
+  ).bind(id).all<{ id:number;action:string;actor:string;previous_value:string|null;next_value:string|null;created_at:string }>()
+  events.push(...recorded.results.map(row => ({
+    id: 'inventory-'+String(row.id).padStart(16,'0'), action: row.action, at:row.created_at, actor:row.actor,
+    previous:row.previous_value,next:row.next_value,
+  })))
+  const eventOrder: Record<string, number> = { created: 0, classified: 1, folder_changed: 2, sponsor_assigned: 3, delivered: 4, activated: 5, status_changed: 6 }
+  events.sort((left,right) => right.at.localeCompare(left.at) || eventOrder[right.action] - eventOrder[left.action] || right.id.localeCompare(left.id))
+  return c.json({ok:true,data:events},200,{'Cache-Control':'no-store'})
+})
+
+app.post('/api/v1/superadmin/artifacts/:id/delivery', requireSuperAdmin('support'), async (c) => {
+  const id = c.req.param('id')
+  const body = await c.req.json().catch(() => null)
+  const recipient = typeof body?.recipient === 'string' ? body.recipient.trim() : ''
+  if (body?.confirmed !== true || !recipient || recipient.length > 160) {
+    return c.json({ok:false,error:'Confirma la entrega e identifica al destinatario.'},400)
+  }
+  const row = await c.env.DB.prepare(`
+    INSERT INTO artifact_inventory_events(artifact_id,action,actor,next_value)
+    SELECT id,'delivered',?,? FROM intap_artifacts WHERE id=? AND status<>'revoked'
+    ON CONFLICT DO NOTHING RETURNING id
+  `).bind(c.get('adminUserId'),recipient,id).first()
+  if (row) return c.json({ok:true},201)
+  const previous = await c.env.DB.prepare("SELECT next_value FROM artifact_inventory_events WHERE artifact_id=? AND action='delivered'").bind(id).first()
+  if (previous?.next_value === recipient) return c.json({ok:true},200)
+  return c.json({ok:false,error:'Producto inexistente, revocado o con otra entrega registrada.'},409)
+})
+
 app.get('/api/v1/superadmin/artifacts/:id/batch', requireSuperAdmin('viewer'), async (c) => {
   const id = c.req.param('id')
   // Recover membership from the same receipt committed atomically with the artifacts.
-  const receipt = await c.env.DB.prepare(`
-    SELECT r.response_json
-    FROM artifact_kit_requests r
-    WHERE instr(r.response_json, json_quote(?)) > 0
-      AND EXISTS (
-        SELECT 1 FROM json_each(r.response_json) member
-        WHERE json_extract(member.value, '$.id') = ?
-      )
-    LIMIT 1
-  `).bind(id, id).first<{ response_json: string }>()
+  const receipt = await artifactBatchReceipt(c.env.DB, id)
   if (!receipt) return c.json({ ok: false, error: 'Este producto no tiene un lote registrado.' }, 404)
 
   const rows = await c.env.DB.prepare(SUPERADMIN_ARTIFACT_SELECT + `
@@ -1214,10 +1387,7 @@ app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support')
   for(let i=0;i<quantity;i++){
     const destination=destinations[i]
     const id=crypto.randomUUID(), publicCode=generateHumanCode(10), seq=start+i
-    const alphabet='0123456789ABCDEFGHJKLMNPQRSTUVWXYZ'
-    let v=seq+340, part=''
-    for(let j=0;j<3;j++){part=alphabet[v%alphabet.length]+part;v=Math.floor(v/alphabet.length)}
-    const displayCode='L'+part
+    const displayCode=physicalArtifactCode('L',seq)
     statements.push(c.env.DB.prepare("INSERT INTO intap_artifacts(id,public_code,product_type,status,owner_user_id,profile_id,activated_at,created_at,updated_at) SELECT ?,?,?,'activated',user_id,id,datetime('now'),datetime('now'),datetime('now') FROM profiles WHERE id=? AND user_id=? AND is_active=1").bind(id,publicCode,productType,profileId,owner))
     statements.push(c.env.DB.prepare("INSERT INTO artifact_display_identifiers(artifact_id,display_code,product_line,sequence_number) VALUES (?,?,'L',?)").bind(id,displayCode,seq))
     statements.push(c.env.DB.prepare("INSERT INTO artifact_kit_metadata(artifact_id,destination) VALUES (?,?)").bind(id,destination))
@@ -1301,9 +1471,14 @@ app.patch('/api/v1/superadmin/artifacts/:id/status', requireSuperAdmin('support'
     return c.json({ ok: false, error: 'No se puede activar operativamente un producto sin propietario.' }, 409)
   }
 
-  await c.env.DB.prepare(
-    "UPDATE intap_artifacts SET status = ?, updated_at = datetime('now') WHERE id = ?"
-  ).bind(nextStatus, id).run()
+  const [event, update] = await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO artifact_inventory_events(artifact_id,action,actor,previous_value,next_value)
+      SELECT id,'status_changed',?,status,? FROM intap_artifacts WHERE id=? AND status=?
+      AND (?<>'activated' OR owner_user_id IS NOT NULL)`).bind(c.get('adminUserId'),nextStatus,id,currentStatus,nextStatus),
+    c.env.DB.prepare(`UPDATE intap_artifacts SET status=?,updated_at=datetime('now')
+      WHERE id=? AND status=? AND (?<>'activated' OR owner_user_id IS NOT NULL)`).bind(nextStatus,id,currentStatus,nextStatus),
+  ])
+  if (event.meta.changes !== 1 || update.meta.changes !== 1) return c.json({ok:false,error:'El estado cambió. Actualiza la ficha.'},409)
 
   const row = await c.env.DB.prepare(
     SUPERADMIN_ARTIFACT_SELECT + ' WHERE a.id = ? LIMIT 1'
@@ -1322,6 +1497,17 @@ app.post('/api/v1/superadmin/artifacts/:id/activation-code/rotate', requireSuper
   if (!artifact) return c.json({ ok: false, error: 'Producto no encontrado.' }, 404)
   if ((artifact as any).owner_user_id || !['available', 'unassigned'].includes(String((artifact as any).status))) {
     return c.json({ ok: false, error: 'No se puede emitir otro código después de que el producto fue reclamado.' }, 409)
+  }
+
+  const reserved = await c.env.DB.prepare(`
+    SELECT 1 FROM artifact_display_identifiers di
+    JOIN artifact_base_kits bk ON bk.artifact_id=di.artifact_id
+    WHERE di.artifact_id=? AND di.product_line='P'
+  `).bind(id).first()
+  if (reserved && !await c.env.DB.prepare(
+    'SELECT 1 FROM sponsor_artifacts WHERE artifact_id=?'
+  ).bind(id).first()) {
+    return c.json({ ok: false, error: 'Asigna el KIT a un patrocinador antes de rotar su activación.' }, 409)
   }
 
   const expiresAt = body?.expires_at == null || body.expires_at === '' ? null : String(body.expires_at).trim()
@@ -2954,6 +3140,51 @@ me.put('/gallery/:id', async (c) => {
 })
 
 registerLinkReviewRoutes(app,me)
+
+// Beneficiaries manage only the existing KIT bound to the exact active profile.
+// Master inventory has separate authority; no products are generated here.
+async function sponsoredKitOwner(c:any) {
+  const userId=String(c.get('userId')||'')
+  if(!userId||c.get('freeDemoDelegated')||c.req.header('X-Kawvo-Free-Demo-Id')||c.req.header('X-KawMed-Delegate')||c.req.query('scope'))return null
+  if(await sponsoredMultiProfileAccess(c,userId)){
+    const active=await readIntapSelection(c)
+    if(active?.kind!=='sponsored'||!matchesActiveIntapTab(c,active))return null
+  }
+  const profile:any=await resolveOwnedSponsoredProfile(c,userId,'beneficiary')
+  return profile&&profile.id===c.req.param('profileId')&&profile.user_id===userId&&['draft','published'].includes(profile.status)?profile:null
+}
+const sponsoredKitAssociation=`
+  FROM intap_artifacts a JOIN artifact_base_kits bk ON bk.artifact_id=a.id
+  JOIN sponsor_artifacts sa ON sa.artifact_id=a.id
+  JOIN sponsored_profiles sp ON sp.id=sa.sponsored_profile_id AND sp.artifact_id=a.id
+  WHERE a.owner_user_id=? AND sp.user_id=? AND sp.id=? AND sa.sponsor_id=sp.sponsor_id
+    AND sa.artifact_role='beneficiary' AND sa.status='activated' AND a.status='activated'
+    AND sp.status IN ('draft','published') AND COALESCE(sp.profile_role,'beneficiary')='beneficiary'
+`
+me.get('/sponsored-profile/kit/:profileId',async(c)=>{
+  const profile=await sponsoredKitOwner(c)
+  if(!profile)return c.json({ok:false,error:'Perfil no disponible.'},404)
+  const row=await c.env.DB.prepare(`SELECT a.id,a.public_code,a.product_type,
+    (SELECT display_code FROM artifact_display_identifiers WHERE artifact_id=a.id) AS display_code,
+    (SELECT name FROM artifact_private_metadata WHERE artifact_id=a.id) AS name,
+    (SELECT location FROM artifact_private_metadata WHERE artifact_id=a.id) AS location
+    ${sponsoredKitAssociation} LIMIT 1`).bind(profile.user_id,profile.user_id,profile.id).first()
+  return c.json({ok:true,data:row?{...row,kit_links:kitBaseLinks(publicArtifactUrl(artifactWebOrigin(c),String(row.public_code)))}:null},200,{'Cache-Control':'no-store'})
+})
+me.patch('/sponsored-profile/kit/:profileId',async(c)=>{
+  const profile=await sponsoredKitOwner(c)
+  if(!profile)return c.json({ok:false,error:'Perfil no disponible.'},404)
+  const body=await c.req.json().catch(()=>null)
+  if(typeof body?.name!=='string'||typeof body?.location!=='string'||body.name.trim().length>120||body.location.trim().length>160)
+    return c.json({ok:false,error:'Metadatos inválidos.'},400)
+  const result=await c.env.DB.prepare(`INSERT INTO artifact_private_metadata(artifact_id,name,location)
+    SELECT a.id,?,? ${sponsoredKitAssociation}
+    ON CONFLICT(artifact_id) DO UPDATE SET name=excluded.name,location=excluded.location,updated_at=datetime('now')`)
+    .bind(body.name.trim(),body.location.trim(),profile.user_id,profile.user_id,profile.id).run()
+  if(!result.meta.changes)return c.json({ok:false,error:'Producto no disponible.'},404)
+  return c.json({ok:true})
+})
+
 registerSponsoredReviewRoutes(app,me)
 app.route('/api/v1/me', me)
 

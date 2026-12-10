@@ -172,11 +172,24 @@ app.post('/api/v1/me/kawmed-master/claim',requireUser,async(c:any)=>{
 
 app.get('/api/v1/superadmin/kawmed/codes',requireSuperAdmin('viewer'),async(c:any)=>{
   const q=clean(c.req.query('q'),80),status=clean(c.req.query('status'),20),program=clean(c.req.query('program_id'),80)
+  const paged=c.req.query('paged')==='1'
+  const group=clean(c.req.query('group'),20)
+  const page=Number(c.req.query('page')||'1'),pageSize=Number(c.req.query('page_size')||'7')
+  if(paged&&(!['sponsored','independent'].includes(group)||!Number.isSafeInteger(page)||page<1||![7,25,50,100].includes(pageSize)||!Number.isSafeInteger((page-1)*pageSize)))
+    return c.json({ok:false,error:'Paginación MED inválida.'},400)
   const where:string[]=['1=1'],binds:any[]=[]
-  if(q){where.push('(mac.code LIKE ? OR COALESCE(mdi.display_code,\'\') LIKE ? OR COALESCE(u.email,\'\') LIKE ? OR COALESCE(mp.name,\'\') LIKE ? OR COALESCE(b.name,\'\') LIKE ?)');const like='%'+q+'%';binds.push(like,like,like,like,like)}
+  if(paged)where.push(group==='sponsored'?'mac.program_id IS NOT NULL':'mac.program_id IS NULL')
+  const folder=c.req.query('folder')
+  if(folder==='unfiled')where.push('NOT EXISTS (SELECT 1 FROM medical_code_folder_members WHERE medical_code_id=mac.id)')
+  else if(folder){
+    if(folder.length>128)return c.json({ok:false,error:'Carpeta inválida.'},400)
+    where.push('EXISTS (SELECT 1 FROM medical_code_folder_members WHERE medical_code_id=mac.id AND folder_id=?)')
+    binds.push(folder)
+  }
+  if(q){where.push('(mac.code LIKE ? OR COALESCE(mdi.display_code,\'\') LIKE ? OR COALESCE(u.email,\'\') LIKE ? OR COALESCE(mp.name,\'\') LIKE ? OR COALESCE(b.name,\'\') LIKE ? OR COALESCE(p.name,\'\') LIKE ? OR COALESCE(st.name,\'\') LIKE ? OR COALESCE(mp.slug,\'\') LIKE ?)');const like='%'+q+'%';binds.push(like,like,like,like,like,like,like,like)}
   if(['available','claimed','inactive'].includes(status)){where.push('mac.status=?');binds.push(status)}
   if(program){where.push('mac.program_id=?');binds.push(program)}
-  const rows=await c.env.DB.prepare(`SELECT mac.*,mdi.display_code,b.name AS batch_name,p.name AS program_name,st.name AS sponsor_name,
+  const select=`SELECT mac.*,mdi.display_code,b.name AS batch_name,p.name AS program_name,st.name AS sponsor_name,
     u.email AS claimed_email,mp.name AS medical_name,mp.slug AS medical_slug,mp.specialty AS medical_specialty,
     COALESCE(mp.whatsapp,mp.phone) AS medical_phone,mp.email AS medical_email,
     mr.id AS representative_id,TRIM(COALESCE(mr.first_name,'')||' '||COALESCE(mr.last_name,'')) AS representative_name,
@@ -189,8 +202,47 @@ app.get('/api/v1/superadmin/kawmed/codes',requireSuperAdmin('viewer'),async(c:an
     LEFT JOIN users u ON u.id=mac.claimed_by_user_id
     LEFT JOIN medical_profiles mp ON mp.id=mac.medical_profile_id
     LEFT JOIN medical_representatives mr ON mr.id=mac.current_representative_id
-    WHERE ${where.join(' AND ')} ORDER BY mac.created_at DESC LIMIT 500`).bind(...binds).all()
-  return c.json({ok:true,data:rows.results||[]})
+    WHERE ${where.join(' AND ')}`
+  if(!paged){
+    const rows=await c.env.DB.prepare(select+' ORDER BY mac.created_at DESC,mac.id DESC LIMIT 500').bind(...binds).all()
+    return c.json({ok:true,data:rows.results||[]})
+  }
+  const db:D1Database=c.env.DB
+  const [count,stats]=await Promise.all([
+    db.prepare('SELECT COUNT(*) AS total FROM ('+select+')').bind(...binds).first<{total:number}>(),
+    db.prepare("SELECT COUNT(*) AS total,COUNT(CASE WHEN status='available' THEN 1 END) AS available,COUNT(CASE WHEN status='claimed' THEN 1 END) AS claimed FROM medical_access_codes").first<{total:number;available:number;claimed:number}>(),
+  ])
+  const total=Number(count?.total||0)
+  const current=Math.min(page,Math.max(1,Math.ceil(total/pageSize)))
+  const rows=await db.prepare(select+' ORDER BY mac.created_at DESC,mac.id DESC LIMIT ? OFFSET ?').bind(...binds,pageSize,(current-1)*pageSize).all()
+  return c.json({ok:true,data:{items:rows.results||[],total,page:current,page_size:pageSize,stats}},200,{'Cache-Control':'no-store'})
+})
+
+app.post('/api/v1/superadmin/kawmed/codes/folder',requireSuperAdmin('super_admin'),async(c:any)=>{
+  const body=await c.req.json().catch(()=>null),ids=body?.medical_code_ids,folder=body?.folder_id
+  if(!Array.isArray(ids)||ids.length<1||ids.length>500||ids.some(id=>typeof id!=='string'||!id||id.length>128)||new Set(ids).size!==ids.length||
+    !(folder===null||(typeof folder==='string'&&folder.length>0&&folder.length<=128)))
+    return c.json({ok:false,error:'Selección o carpeta inválida.'},400)
+  const db:D1Database=c.env.DB,selection=JSON.stringify(ids),actor=String(c.get('adminUserId'))
+  const guard='(SELECT COUNT(*) FROM medical_access_codes WHERE id IN (SELECT value FROM json_each(?)))=?'
+  const move=folder===null
+    ?db.prepare('DELETE FROM medical_code_folder_members WHERE medical_code_id IN (SELECT value FROM json_each(?)) AND '+guard).bind(selection,selection,ids.length)
+    :db.prepare(`INSERT INTO medical_code_folder_members(medical_code_id,folder_id)
+      SELECT value,? FROM json_each(?) WHERE ${guard} AND EXISTS(SELECT 1 FROM artifact_folders WHERE id=?)
+      ON CONFLICT(medical_code_id) DO UPDATE SET folder_id=excluded.folder_id`).bind(folder,selection,selection,ids.length,folder)
+  const [valid]=await db.batch<{valid:number}>([
+    db.prepare(`SELECT ${guard} AND (? IS NULL OR EXISTS(SELECT 1 FROM artifact_folders WHERE id=?)) AS valid`).bind(selection,ids.length,folder,folder),
+    db.prepare(`INSERT INTO medical_code_folder_events(medical_code_id,actor,previous_folder,next_folder)
+      SELECT mac.id,?,old.name,new.name FROM medical_access_codes mac
+      LEFT JOIN medical_code_folder_members m ON m.medical_code_id=mac.id
+      LEFT JOIN artifact_folders old ON old.id=m.folder_id
+      LEFT JOIN artifact_folders new ON new.id=?
+      WHERE mac.id IN(SELECT value FROM json_each(?)) AND m.folder_id IS NOT ?
+      AND ${guard} AND (? IS NULL OR new.id IS NOT NULL)`).bind(actor,folder,selection,folder,selection,ids.length,folder),
+    move
+  ])
+  if(!valid.results[0]?.valid)return c.json({ok:false,error:'La selección o carpeta cambió. Actualiza el inventario.'},409)
+  return c.json({ok:true})
 })
 
 app.get('/api/v1/superadmin/kawmed/profiles',requireSuperAdmin('viewer'),async(c:any)=>{
@@ -209,6 +261,9 @@ app.post('/api/v1/superadmin/kawmed/batches',requireSuperAdmin('super_admin'),as
   const body=await c.req.json().catch(()=>({})),quantity=Math.floor(Number(body.quantity||0)),programId=clean(body.program_id,80)
   if(!Number.isFinite(quantity)||quantity<1||quantity>500)return c.json({ok:false,error:'La cantidad debe estar entre 1 y 500 códigos por lote.'},422)
   if(programId){const program=await c.env.DB.prepare('SELECT id,enabled FROM medical_sponsor_programs WHERE id=? LIMIT 1').bind(programId).first();if(!program)return c.json({ok:false,error:'Programa patrocinado no encontrado.'},404);if(Number((program as any).enabled)!==1)return c.json({ok:false,error:'El programa patrocinado está inactivo.'},409)}
+  const folderId=body.folder_id===''?null:(body.folder_id??null)
+  if(folderId!==null&&(typeof folderId!=='string'||folderId.length>128))return c.json({ok:false,error:'Carpeta inválida.'},400)
+  if(folderId&&!await c.env.DB.prepare('SELECT id FROM artifact_folders WHERE id=?').bind(folderId).first())return c.json({ok:false,error:'Carpeta no encontrada.'},404)
   const id=crypto.randomUUID(),name=clean(body.name,120)||('Lote MED '+new Date().toISOString().slice(0,10)),adminId=String(c.get('adminUserId')||'')
   const codes:any[]=[],reserved=new Set<string>()
   for(let i=0;i<quantity;i++){
@@ -227,7 +282,7 @@ app.post('/api/v1/superadmin/kawmed/batches',requireSuperAdmin('super_admin'),as
   const shortLabel=(n:number)=>{let value=n+340,part='';for(let j=0;j<3;j++){part=alphabet[value%alphabet.length]+part;value=Math.floor(value/alphabet.length)}return 'M'+part}
   codes.forEach((item,i)=>{item.display_code=shortLabel(startLabel+i+1);item.physical_sequence=startLabel+i+1})
   const statements:any[]=[c.env.DB.prepare('INSERT INTO medical_code_batches(id,program_id,name,quantity,notes,created_by_admin_user_id) VALUES(?,?,?,?,?,?)').bind(id,programId||null,name,quantity,clean(body.notes,500),adminId||null)]
-  for(const item of codes){statements.push(c.env.DB.prepare("INSERT INTO medical_access_codes(id,code,batch_id,program_id,station_number,status,created_by_admin_user_id) VALUES(?,?,?,?,?,'available',?)").bind(item.id,item.code,id,programId||null,item.station_number,adminId||null));statements.push(c.env.DB.prepare('INSERT INTO medical_display_identifiers(medical_code_id,display_code,sequence_number) VALUES(?,?,?)').bind(item.id,item.display_code,item.physical_sequence))}
+  for(const item of codes){statements.push(c.env.DB.prepare("INSERT INTO medical_access_codes(id,code,batch_id,program_id,station_number,status,created_by_admin_user_id) VALUES(?,?,?,?,?,'available',?)").bind(item.id,item.code,id,programId||null,item.station_number,adminId||null));statements.push(c.env.DB.prepare('INSERT INTO medical_display_identifiers(medical_code_id,display_code,sequence_number) VALUES(?,?,?)').bind(item.id,item.display_code,item.physical_sequence));if(folderId){statements.push(c.env.DB.prepare('INSERT INTO medical_code_folder_members(medical_code_id,folder_id) VALUES (?,?)').bind(item.id,folderId),c.env.DB.prepare("INSERT INTO medical_code_folder_events(medical_code_id,actor,next_folder) SELECT ?,?,name FROM artifact_folders WHERE id=?").bind(item.id,adminId,folderId))}}
   await c.env.DB.batch(statements)
   const appUrl=String(c.env.APP_URL||'https://app.intaprd.com').replace(/\/$/,'')
   return c.json({ok:true,data:{batch_id:id,name,quantity,sponsored:Boolean(programId),codes:codes.map(x=>({code:x.code,station_number:x.station_number,display_code:x.display_code,claim_url:appUrl+'/claim/kawmed?code='+encodeURIComponent(x.code)}))}},201)

@@ -20,6 +20,9 @@ jobs:
       - run: node scripts/test-kaw-kit-destinations.mjs
       - run: node scripts/test-kaw-kit-qr-lot.mjs
       - run: python3 scripts/test-kaw-kit-schema.py
+      - run: node scripts/test-kaw-kit-sponsor-inventory.mjs
+      - run: node scripts/test-kaw-kit-r06-onboarding-contract.mjs
+      - run: bash -n scripts/run-preview-kaw-kit-r06.sh
       - run: node scripts/test-kawvo-r4-reviews-core.mjs
       - run: node scripts/test-kawvo-r4-google-search.mjs
       - run: node scripts/test-kawvo-r4-reviews-integration.mjs

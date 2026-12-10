@@ -15,7 +15,7 @@ function appOrigin() {
 }
 
 type ProductState = 'loading' | 'pending_activation' | 'profile_draft' | 'profile_draft_owner' | 'team_unassigned' | 'team_pending' | 'team_unavailable' | 'blocked' | 'unavailable' | 'not_ready' | 'later' | 'error'
-type ArtifactInfo = { public_code?: string; display_code?: string; product_type?: string; label?: string }
+type ArtifactInfo = { public_code?: string; display_code?: string; product_type?: string; label?: string; activation_mode?: 'independent' | 'team' | 'sponsor_master' }
 
 export default function ArtifactLinkResolver() {
   const { publicCode = '' } = useParams()
@@ -26,7 +26,6 @@ export default function ArtifactLinkResolver() {
   const [manageUrl, setManageUrl] = useState('')
   const [message, setMessage] = useState('')
   const [starting, setStarting] = useState(false)
-  const [independentConfirm, setIndependentConfirm] = useState(false)
   const [teamOpen, setTeamOpen] = useState(false)
   const [teamCode, setTeamCode] = useState('')
   const [teamChecking, setTeamChecking] = useState(false)
@@ -115,19 +114,17 @@ export default function ArtifactLinkResolver() {
             <p style={{ margin: 0, lineHeight: 1.6, color: '#64748b' }}>Encontramos tu {artifact?.label || 'producto Kawvo'}.</p>
             {artifact?.display_code && <p style={{ margin: '8px 0 0', color: '#334155', fontSize: 14, fontWeight: 700 }}>Estás configurando el dispositivo <strong>{artifact.display_code}</strong></p>}
 
-            {!teamOpen && !independentConfirm && <div style={{ marginTop: 22 }}>
-              <button type="button" onClick={() => setIndependentConfirm(true)} style={primaryButton}>Activación independiente</button>
-              <button type="button" onClick={() => { setTeamOpen(true); setTeamError(''); setTeamResult(null) }} style={secondaryButton}>Vincular a un Team</button>
-              <button type="button" onClick={() => setState('later')} style={secondaryButton}>Activar luego</button>
-            </div>}
+            {artifact?.activation_mode === 'team' && !teamOpen && <p style={{ margin: '16px 0 0', padding: 12, borderRadius: 14, background: '#eff6ff', color: '#1e3a8a', fontSize: 13, lineHeight: 1.5 }}>Este KIT está clasificado para un Team. Para vincularlo, necesitarás un código válido del administrador. La clasificación del inventario no concede permisos ni cambia tu plan.</p>}
 
-            {independentConfirm && <div style={{ marginTop: 22, textAlign: 'left' }}>
-              <div style={{ border: '1px solid #fde68a', background: '#fffbeb', borderRadius: 18, padding: 16 }}>
-                <p style={{ margin: 0, fontSize: 13, fontWeight: 900, color: '#92400e' }}>ACTIVACIÓN INDEPENDIENTE</p>
-                <p style={{ margin: '8px 0 0', color: '#475569', lineHeight: 1.55, fontSize: 14 }}>Este dispositivo se activará de manera independiente y no quedará asociado a ningún Team.</p>
-              </div>
-              <button type="button" onClick={activateIndependent} disabled={starting} style={{ ...primaryButton, marginTop: 14, opacity: starting ? .6 : 1 }}>{starting ? 'Continuando…' : 'Sí, activar de forma independiente'}</button>
-              <button type="button" onClick={() => setIndependentConfirm(false)} disabled={starting} style={secondaryButton}>Volver</button>
+            {!teamOpen && <div style={{ marginTop: 22 }}>
+              {artifact?.activation_mode === 'team' ? <>
+                <button type="button" onClick={() => { setTeamOpen(true); setTeamError(''); setTeamResult(null) }} style={primaryButton}>Vincular a un Team</button>
+                <button type="button" onClick={activateIndependent} style={secondaryButton}>Activación independiente</button>
+              </> : <>
+                <button type="button" onClick={activateIndependent} style={primaryButton}>Activación independiente</button>
+                <button type="button" onClick={() => { setTeamOpen(true); setTeamError(''); setTeamResult(null) }} style={secondaryButton}>Vincular a un Team</button>
+              </>}
+              <button type="button" onClick={() => setState('later')} style={secondaryButton}>Activar luego</button>
             </div>}
 
             {teamOpen && !teamResult && <div style={{ marginTop: 22, textAlign: 'left' }}>
@@ -154,7 +151,7 @@ export default function ArtifactLinkResolver() {
           </>
         )}
 
-        {state === 'later' && <><div style={{ width: 48, height: 48, margin: '20px auto 0', display: 'grid', placeItems: 'center', borderRadius: '50%', background: '#f1f5f9', color: '#475569', fontSize: 22 }}>✓</div><h1 style={{ margin: '16px 0 8px', fontSize: 25 }}>Puedes activarlo cuando quieras</h1><p style={{ margin: 0, lineHeight: 1.6, color: '#64748b' }}>Tu producto sigue pendiente y disponible. Cuando estés listo, vuelve a escanear su QR o NFC.</p><button type="button" onClick={() => { setState('pending_activation'); setTeamOpen(false); setTeamResult(null); setIndependentConfirm(false) }} style={{ ...secondaryButton, marginTop: 20 }}>Volver</button></>}
+        {state === 'later' && <><div style={{ width: 48, height: 48, margin: '20px auto 0', display: 'grid', placeItems: 'center', borderRadius: '50%', background: '#f1f5f9', color: '#475569', fontSize: 22 }}>✓</div><h1 style={{ margin: '16px 0 8px', fontSize: 25 }}>Puedes activarlo cuando quieras</h1><p style={{ margin: 0, lineHeight: 1.6, color: '#64748b' }}>Tu producto sigue pendiente y disponible. Cuando estés listo, vuelve a escanear su QR o NFC.</p><button type="button" onClick={() => { setState('pending_activation'); setTeamOpen(false); setTeamResult(null) }} style={{ ...secondaryButton, marginTop: 20 }}>Volver</button></>}
 
         {(state === 'team_unassigned' || state === 'team_pending' || state === 'team_unavailable') && <>
           <div style={{ width: 48, height: 48, margin: '20px auto 0', display: 'grid', placeItems: 'center', borderRadius: '50%', background: state === 'team_unavailable' ? '#fff7ed' : '#f0f9ff', color: state === 'team_unavailable' ? '#c2410c' : '#0369a1', fontSize: 22, fontWeight: 900 }}>T</div>

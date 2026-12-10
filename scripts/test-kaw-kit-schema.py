@@ -198,3 +198,60 @@ assert inventory.execute(
 ).fetchone()==('p1','activated')
 
 print('KIT actual base-kit authority SQL PASS')
+
+# R06 runtime migrations: deployed files match the reviewed proposals in both environments.
+from pathlib import Path
+migration_names = [
+    '0155_artifact_kit_metadata.sql',
+    '0156_artifact_base_kits.sql',
+    '0157_artifact_folders.sql',
+    '0158_artifact_inventory_trace.sql',
+    '0159_medical_code_folders.sql',
+]
+for name in migration_names:
+    proposal = Path('docs/releases/kawvo-kit-proposed-migrations') / name
+    production = Path('api/migrations') / name
+    preview = Path('api/migrations-preview') / name
+    assert proposal.is_file() and production.is_file() and preview.is_file(), name
+    assert proposal.read_text() == production.read_text() == preview.read_text(), f'migration copies diverged: {name}'
+assert not Path('api/migrations/0160_medical_kit_identity.sql').exists()
+assert not Path('api/migrations-preview/0160_medical_kit_identity.sql').exists()
+
+r06 = sqlite3.connect(':memory:')
+r06.execute('PRAGMA foreign_keys=ON')
+r06.execute('CREATE TABLE intap_artifacts(id TEXT PRIMARY KEY)')
+r06.execute('CREATE TABLE medical_access_codes(id TEXT PRIMARY KEY)')
+for name in migration_names:
+    r06.executescript((Path('api/migrations') / name).read_text())
+# Reapplying the additive schema is safe and does not create duplicate objects.
+for name in migration_names:
+    r06.executescript((Path('api/migrations') / name).read_text())
+r06.execute("INSERT INTO intap_artifacts VALUES ('kit-r06')")
+r06.execute("INSERT INTO medical_access_codes VALUES ('med-r06')")
+r06.execute("INSERT INTO artifact_base_kits(artifact_id) VALUES ('kit-r06')")
+r06.execute("INSERT INTO artifact_inventory_classification(artifact_id,modality,created_by) VALUES ('kit-r06','team','admin-r06')")
+r06.execute("INSERT INTO artifact_inventory_events(artifact_id,action,actor,next_value) VALUES ('kit-r06','classified','admin-r06','team')")
+r06.execute("INSERT INTO artifact_folders(id,name) VALUES ('folder-r06','Entrega diciembre')")
+r06.execute("INSERT INTO artifact_folder_members(artifact_id,folder_id) VALUES ('kit-r06','folder-r06')")
+r06.execute("INSERT INTO medical_code_folder_members(medical_code_id,folder_id) VALUES ('med-r06','folder-r06')")
+r06.execute("INSERT INTO medical_code_folder_events(medical_code_id,actor,next_folder) VALUES ('med-r06','admin-r06','Entrega diciembre')")
+try:
+    r06.execute("INSERT INTO artifact_inventory_classification(artifact_id,modality,created_by) VALUES ('kit-r06','medical','admin-r06')")
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError('Unknown inventory modality must be rejected')
+try:
+    r06.execute("INSERT INTO artifact_folder_members(artifact_id,folder_id) VALUES ('missing','folder-r06')")
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise AssertionError('A missing artifact must not enter a folder')
+r06.execute("DELETE FROM artifact_folders WHERE id='folder-r06'")
+assert r06.execute("SELECT count(*) FROM intap_artifacts WHERE id='kit-r06'").fetchone() == (1,)
+assert r06.execute("SELECT count(*) FROM medical_access_codes WHERE id='med-r06'").fetchone() == (1,)
+assert r06.execute("SELECT count(*) FROM artifact_folder_members").fetchone() == (0,)
+assert r06.execute("SELECT count(*) FROM medical_code_folder_members").fetchone() == (0,)
+assert r06.execute("SELECT count(*) FROM artifact_inventory_events WHERE artifact_id='kit-r06'").fetchone() == (1,)
+assert r06.execute("SELECT count(*) FROM medical_code_folder_events WHERE medical_code_id='med-r06'").fetchone() == (1,)
+print('KAW-KIT-R06 migrations, folder preservation, and cross-environment copies PASS')

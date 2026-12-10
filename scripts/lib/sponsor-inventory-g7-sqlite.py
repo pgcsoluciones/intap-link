@@ -13,6 +13,7 @@ elif mode=='seed':
  con.executescript("CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT); CREATE TABLE auth_sessions(user_id TEXT,session_hash TEXT,expires_at TEXT,revoked_at TEXT); CREATE TABLE profiles(id TEXT PRIMARY KEY); CREATE TABLE admin_users(user_id TEXT, role TEXT); CREATE TABLE sponsor_user_context(user_id TEXT PRIMARY KEY,sponsor_id TEXT);")
  for file in ['0027_intap_artifacts.sql','0062_sponsored_profiles_v1.sql','0063_sponsored_master_artifact.sql','0066_sponsored_owner_profile.sql']:
   con.executescript(open(root+'/api/migrations/'+file).read())
+ con.execute('CREATE TABLE IF NOT EXISTS artifact_display_identifiers(artifact_id TEXT PRIMARY KEY,display_code TEXT UNIQUE,product_line TEXT,sequence_number INTEGER)')
  a,b='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
  for tenant in [a,b]:con.execute("INSERT INTO sponsor_tenants(id,name,slug) VALUES(?,?,?)",[tenant,'Patrocinador '+tenant[0].upper(),'tenant-'+tenant[0]])
  import hashlib
@@ -28,6 +29,7 @@ elif mode=='seed':
   for i in range(count+1):
    artifact=f'{tag}-artifact-{i:06d}';master=i==count
    con.execute("INSERT INTO intap_artifacts(id,public_code,product_type,status) VALUES(?,?,?,'available')",[artifact,'MASTER'+tag.upper() if master else f'{tag.upper()}CODE{i:06d}','keychain'])
+   if not master and i==0:con.execute('INSERT INTO artifact_display_identifiers VALUES(?,?,?,?)',[artifact,'P0A7' if tag=='a' else 'P0B7','P',7])
    profile=f'{tag}-profile-{i:06d}'
    con.execute("INSERT INTO sponsored_profiles(id,sponsor_id,artifact_id,user_id,username,business_name,phone,whatsapp,status,profile_role) VALUES(?,?,?,?,?,?,?,?,?,?)",[profile,tenant,artifact,'beneficiary-'+tag,profile,'Master' if master else ('Clínica ÁRBOL %_ literal' if i==0 else 'Comercio '+str(i)),'8095550100','18095550100','published' if i%3==0 else 'draft','master' if master else 'beneficiary'])
    con.execute("INSERT INTO sponsor_artifacts(sponsor_id,artifact_id,batch_id,sponsored_profile_id,beneficiary_user_id,status,artifact_role,created_at) VALUES(?,?,?,?,?,?,?,?)",[tenant,artifact,'batch-'+tag,profile,'beneficiary-'+tag,'activated' if i%2 else 'available','master' if master else 'beneficiary',f'2026-11-{1+i%20:02d} 10:00:00'])

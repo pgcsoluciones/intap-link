@@ -7,7 +7,7 @@ import { getKawvoShellReturn, isKawvoShellPreviewHost, kawvoShellBackTarget } fr
 
 const RD_AREA_CODES = /^(809|829|849)/
 
-function normalizePhone(input: string): string | null {
+export function normalizePhone(input: string): string | null {
   const value = input.trim()
   if (!value) return null
   const hadPlus = value.startsWith('+')
