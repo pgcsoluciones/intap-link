@@ -7,19 +7,19 @@ const api=fs.readFileSync('api/src/medical-access-codes.ts','utf8')
 
 assert.match(source,/const MED_PAGE_SIZE=7\b/,'Both MED code lists must use seven items per page')
 assert.match(source,/type MedGroup='sponsored'\|'independent'/,'The two MED code categories must be explicit')
-assert.match(source,/filtered\.filter\(row=>Boolean\(row\.program_id\)\)/,'Sponsored grouping must use the authoritative program id')
-assert.match(source,/filtered\.filter\(row=>!row\.program_id\)/,'Independent grouping must exclude sponsored codes')
+assert.match(api,/group==='sponsored'\?'mac\.program_id IS NOT NULL':'mac\.program_id IS NULL'/,'Server groups use the authoritative program id')
 const listRoute=api.slice(api.indexOf("app.get('/api/v1/superadmin/kawmed/codes',"),api.indexOf("app.get('/api/v1/superadmin/kawmed/profiles',"))
 assert.match(listRoute,/requireSuperAdmin\('viewer'\)/,'MED list retains the existing server authorization')
-const select=listRoute.match(/\.prepare\(`(SELECT[\s\S]*?)`\)\.bind\(\.\.\.binds\)\.all\(\)/)?.[1]
+const select=listRoute.match(/const select=`(SELECT[\s\S]*?)`/)?.[1]
 assert.ok(select,'Exercise the SELECT actually executed by the MED list handler')
 assert.match(select,/SELECT\s+mac\.\*,/,'MED classification keeps every authoritative medical_access_codes field')
 assert.match(select,/\bmdi\.display_code\b/,'Recovered immutable station label must remain available')
 assert.match(select,/\bb\.name AS batch_name\b/,'Batch name must remain available without requiring adjacent SELECT fields')
 assert.match(select,/LEFT JOIN medical_display_identifiers mdi ON mdi\.medical_code_id=mac\.id/,'Station labels join by the exact medical code identity without excluding unlabelled codes')
-const sql=select.replace("${where.join(' AND ')}",'1=1')
+const ordered=' ORDER BY mac.created_at DESC,mac.id DESC'
+const sql=select.replace("${where.join(' AND ')}",'1=1')+ordered
 assert.doesNotMatch(sql,/\$\{/,'No unresolved dynamic SQL in the local fixture')
-const queries=[sql,select.replace("${where.join(' AND ')}",'mac.program_id=?'),sql.replace('mac.*','mac.id,mac.code'),sql.replace('mdi.medical_code_id=mac.id',"mdi.medical_code_id='missing-fixture-code'")]
+const queries=[sql,select.replace("${where.join(' AND ')}",'mac.program_id=?')+ordered,sql.replace('mac.*','mac.id,mac.code'),sql.replace('mdi.medical_code_id=mac.id',"mdi.medical_code_id='missing-fixture-code'"),select.replace("${where.join(' AND ')}",'mac.program_id IS NULL')+ordered+' LIMIT 1 OFFSET 1']
 const results=JSON.parse(execFileSync('python3',['-c',`
 import sqlite3,json,sys
 db=sqlite3.connect(':memory:');db.row_factory=sqlite3.Row
@@ -57,7 +57,9 @@ verifyClassification(results[0])
 assert.deepEqual(results[1].map(row=>row.code),['MED-FIXTURE-S'],'Server-side program filter remains effective')
 assert.throws(()=>verifyClassification(results[2]),assert.AssertionError,'Removing program_id must still fail this contract')
 assert.throws(()=>verifyClassification(results[3]),assert.AssertionError,'Breaking station label identity must fail this contract')
-assert.match(source,/rows\.slice\(\(current-1\)\*MED_PAGE_SIZE,current\*MED_PAGE_SIZE\)/,'MED accordion must paginate before rendering')
+assert.deepEqual(results[4].map(row=>row.code),['MED-FIXTURE-U'],'Second page of independent inventory is selected by SQL')
+assert.match(listRoute,/LIMIT \? OFFSET \?/, 'MED pagination must occur at server')
+assert.match(source,/paged:'1',group,page:String\(medPages\[group\]\)/,'UI requests the selected page for each group')
 assert.match(source,/group="sponsored" title="Códigos patrocinados"/,'Sponsored accordion missing')
 assert.match(source,/group="independent" title="Códigos independientes"/,'Independent accordion missing')
 assert.match(source,/onPageChange=\{value=>setMedPages\(p=>\(\{\.\.\.p,sponsored:value\}\)\)\}/,'Sponsored page must be independent')

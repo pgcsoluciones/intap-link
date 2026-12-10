@@ -172,11 +172,17 @@ app.post('/api/v1/me/kawmed-master/claim',requireUser,async(c:any)=>{
 
 app.get('/api/v1/superadmin/kawmed/codes',requireSuperAdmin('viewer'),async(c:any)=>{
   const q=clean(c.req.query('q'),80),status=clean(c.req.query('status'),20),program=clean(c.req.query('program_id'),80)
+  const paged=c.req.query('paged')==='1'
+  const group=clean(c.req.query('group'),20)
+  const page=Number(c.req.query('page')||'1'),pageSize=Number(c.req.query('page_size')||'7')
+  if(paged&&(!['sponsored','independent'].includes(group)||!Number.isSafeInteger(page)||page<1||![7,25,50,100].includes(pageSize)||!Number.isSafeInteger((page-1)*pageSize)))
+    return c.json({ok:false,error:'Paginación MED inválida.'},400)
   const where:string[]=['1=1'],binds:any[]=[]
-  if(q){where.push('(mac.code LIKE ? OR COALESCE(mdi.display_code,\'\') LIKE ? OR COALESCE(u.email,\'\') LIKE ? OR COALESCE(mp.name,\'\') LIKE ? OR COALESCE(b.name,\'\') LIKE ?)');const like='%'+q+'%';binds.push(like,like,like,like,like)}
+  if(paged)where.push(group==='sponsored'?'mac.program_id IS NOT NULL':'mac.program_id IS NULL')
+  if(q){where.push('(mac.code LIKE ? OR COALESCE(mdi.display_code,\'\') LIKE ? OR COALESCE(u.email,\'\') LIKE ? OR COALESCE(mp.name,\'\') LIKE ? OR COALESCE(b.name,\'\') LIKE ? OR COALESCE(p.name,\'\') LIKE ? OR COALESCE(st.name,\'\') LIKE ? OR COALESCE(mp.slug,\'\') LIKE ?)');const like='%'+q+'%';binds.push(like,like,like,like,like,like,like,like)}
   if(['available','claimed','inactive'].includes(status)){where.push('mac.status=?');binds.push(status)}
   if(program){where.push('mac.program_id=?');binds.push(program)}
-  const rows=await c.env.DB.prepare(`SELECT mac.*,mdi.display_code,b.name AS batch_name,p.name AS program_name,st.name AS sponsor_name,
+  const select=`SELECT mac.*,mdi.display_code,b.name AS batch_name,p.name AS program_name,st.name AS sponsor_name,
     u.email AS claimed_email,mp.name AS medical_name,mp.slug AS medical_slug,mp.specialty AS medical_specialty,
     COALESCE(mp.whatsapp,mp.phone) AS medical_phone,mp.email AS medical_email,
     mr.id AS representative_id,TRIM(COALESCE(mr.first_name,'')||' '||COALESCE(mr.last_name,'')) AS representative_name,
@@ -189,8 +195,20 @@ app.get('/api/v1/superadmin/kawmed/codes',requireSuperAdmin('viewer'),async(c:an
     LEFT JOIN users u ON u.id=mac.claimed_by_user_id
     LEFT JOIN medical_profiles mp ON mp.id=mac.medical_profile_id
     LEFT JOIN medical_representatives mr ON mr.id=mac.current_representative_id
-    WHERE ${where.join(' AND ')} ORDER BY mac.created_at DESC LIMIT 500`).bind(...binds).all()
-  return c.json({ok:true,data:rows.results||[]})
+    WHERE ${where.join(' AND ')}`
+  if(!paged){
+    const rows=await c.env.DB.prepare(select+' ORDER BY mac.created_at DESC,mac.id DESC LIMIT 500').bind(...binds).all()
+    return c.json({ok:true,data:rows.results||[]})
+  }
+  const db:D1Database=c.env.DB
+  const [count,stats]=await Promise.all([
+    db.prepare('SELECT COUNT(*) AS total FROM ('+select+')').bind(...binds).first<{total:number}>(),
+    db.prepare("SELECT COUNT(*) AS total,COUNT(CASE WHEN status='available' THEN 1 END) AS available,COUNT(CASE WHEN status='claimed' THEN 1 END) AS claimed FROM medical_access_codes").first<{total:number;available:number;claimed:number}>(),
+  ])
+  const total=Number(count?.total||0)
+  const current=Math.min(page,Math.max(1,Math.ceil(total/pageSize)))
+  const rows=await db.prepare(select+' ORDER BY mac.created_at DESC,mac.id DESC LIMIT ? OFFSET ?').bind(...binds,pageSize,(current-1)*pageSize).all()
+  return c.json({ok:true,data:{items:rows.results||[],total,page:current,page_size:pageSize,stats}},200,{'Cache-Control':'no-store'})
 })
 
 app.get('/api/v1/superadmin/kawmed/profiles',requireSuperAdmin('viewer'),async(c:any)=>{
