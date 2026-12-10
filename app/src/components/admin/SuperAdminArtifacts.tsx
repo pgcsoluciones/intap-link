@@ -13,6 +13,7 @@ type CodeStatus = 'active' | 'used' | 'revoked' | 'expired' | 'none'
 type KitLinks = { principal: string; banks: string; reviews: string }
 
 type ArtifactItem = {
+  modality?: string | null
   destination?: 'profile'|'banks'|'reviews'
   kit_bound?: boolean
   kit_links?: KitLinks | null
@@ -75,8 +76,9 @@ const CODE_LABELS: Record<CodeStatus, string> = {
   none: 'Sin código',
 }
 
-type ArtifactHistoryEvent = { id: string; action: string; at: string; actor?: string; batch?: string }
-const HISTORY_LABELS: Record<string, string> = { created: 'Generado', sponsor_assigned: 'Asignado a patrocinador', activated: 'Activado' }
+type ArtifactHistoryEvent = { id: string; action: string; at: string; actor?: string; batch?: string; previous?: string|null; next?: string|null }
+const HISTORY_LABELS: Record<string, string> = { created: 'Generado', sponsor_assigned: 'Asignado a patrocinador', activated: 'Activado', classified: 'Clasificación comercial', folder_changed: 'Cambio de carpeta', delivered: 'Entrega registrada', status_changed: 'Cambio de estado' }
+const MODALITY_LABELS: Record<string,string> = { standard:'Kawlink estándar', free:'Free', plus:'Plus', team:'Team', sponsored:'Patrocinado', unclassified:'Sin modalidad registrada' }
 
 type InventoryFolder = { id: string; name: string; total: number }
 const FOLDERS_ENDPOINT = '/superadmin/artifact-folders'
@@ -100,6 +102,7 @@ function downloadArtifactsExcel(items: ArtifactItem[], filename: string) {
     'Código físico': item.display_code ?? '',
     'Código público': item.public_code,
     'Tipo de producto': productLabel(item.product_type),
+    'Modalidad comercial': MODALITY_LABELS[item.modality || 'unclassified'] || item.modality,
     'Destino': destinationLabel(item.destination),
     'Enlace permanente': item.public_url ?? '',
     'Código BK': item.kit_links ? 'bk-' + item.public_code : '',
@@ -112,7 +115,7 @@ function downloadArtifactsExcel(items: ArtifactItem[], filename: string) {
   }))
   const workbook = XLSX.utils.book_new()
   const worksheet = XLSX.utils.json_to_sheet(rows)
-  worksheet['!cols'] = [16, 20, 22, 22, 58, 20, 58, 20, 58, 16, 24, 24].map(wch => ({ wch }))
+  worksheet['!cols'] = [16, 20, 22, 24, 22, 58, 20, 58, 20, 58, 16, 24, 24].map(wch => ({ wch }))
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Códigos INTAP')
   XLSX.writeFile(workbook, filename)
 }
@@ -131,6 +134,7 @@ export default function SuperAdminArtifacts() {
   const [loadingInventory, setLoadingInventory] = useState(true)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
+  const [modalityFilter, setModalityFilter] = useState('')
   const [productFilter, setProductFilter] = useState('')
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
@@ -147,7 +151,7 @@ export default function SuperAdminArtifacts() {
   const [moveFolder, setMoveFolder] = useState('')
   const [picked, setPicked] = useState<string[]>([])
   const [folderBusy, setFolderBusy] = useState(false)
-  const appliedFilters = useRef({query:'',status:'',product:'',destination:'',folder:'',manufacturingCode:'',pageSize:PAGE_SIZES[0]})
+  const appliedFilters = useRef({query:'',status:'',product:'',destination:'',folder:'',manufacturingCode:'',modality:'',pageSize:PAGE_SIZES[0]})
   const [selected, setSelected] = useState<ArtifactItem | null>(null)
   const [history, setHistory] = useState<ArtifactHistoryEvent[]>([])
   const [historyError, setHistoryError] = useState('')
@@ -198,6 +202,7 @@ export default function SuperAdminArtifacts() {
       const params = new URLSearchParams({ limit: String(size), offset: String((targetPage - 1) * size) })
       if (filters.query.trim()) params.set('q', filters.query.trim())
       if (filters.status) params.set('status', filters.status)
+      if (filters.modality) params.set('modality', filters.modality)
       if (filters.product) params.set('product_type', filters.product)
       if (filters.manufacturingCode) params.set('manufacturing_code', filters.manufacturingCode)
       if (filters.folder) params.set('folder', filters.folder)
@@ -239,7 +244,7 @@ export default function SuperAdminArtifacts() {
   }
 
   const searchInventory = (product = productFilter, size = appliedFilters.current.pageSize) => {
-    const filters = {query,status:statusFilter,product,destination:destinationFilter,folder,manufacturingCode,pageSize:size}
+    const filters = {query,status:statusFilter,product,destination:destinationFilter,folder,manufacturingCode,modality:modalityFilter,pageSize:size}
     appliedFilters.current = filters
     void loadInventory(1, filters)
   }
@@ -611,10 +616,10 @@ export default function SuperAdminArtifacts() {
             </select>
 
             <label className="mt-5 block text-xs font-black text-slate-600">
-              Modalidad del lote
+              Modalidad comercial del lote
+              <span className="block font-normal">Free, Plus y Team clasifican el stock. La activación y los permisos conservan sus flujos vigentes.</span>
               <select value={generationMode} onChange={event => setGenerationMode(event.target.value)} className="mt-2 block w-full min-w-0 rounded-xl border p-2">
-                <option value="standard">Kawlink estándar</option>
-                <option value="sponsored">Inventario patrocinado</option>
+                {Object.entries(MODALITY_LABELS).filter(([value])=>value!=='unclassified').map(([value,label])=><option key={value} value={value}>{label}</option>)}
               </select>
             </label>
             <label className="mt-5 block text-xs font-black text-slate-600">
@@ -716,6 +721,7 @@ export default function SuperAdminArtifacts() {
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <input value={query} onChange={event => setQuery(event.target.value.toUpperCase())} placeholder="Código físico, público, email o slug" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-emerald-400" />
               <select value={productFilter} onChange={event => { setProductFilter(event.target.value); searchInventory(event.target.value) }} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold"><option value="">Todos los productos</option>{PRODUCT_TYPES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
+              <select aria-label="Modalidad comercial" value={modalityFilter} onChange={e=>setModalityFilter(e.target.value)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm"><option value="">Todas las modalidades</option>{Object.entries(MODALITY_LABELS).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
               <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold"><option value="">Todos los estados</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
               <select aria-label="Destino" value={destinationFilter} onChange={event => setDestinationFilter(event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold">
                 <option value="">Todos los destinos</option>
@@ -808,7 +814,7 @@ export default function SuperAdminArtifacts() {
               <div className="min-w-0">
                 <p className="text-xs font-black uppercase tracking-[0.2em] text-emerald-600">Gestionar producto</p>
                 <h2 id="artifact-detail-title" className="mt-1 break-all font-mono text-2xl font-black">{selected.public_code}</h2>
-                <p className="mt-1 text-sm text-slate-500">{productLabel(selected.product_type)}{selected.display_code && ` · ${selected.display_code}`}</p>
+                <p className="mt-1 text-sm text-slate-500">{productLabel(selected.product_type)}{selected.display_code && ` · ${selected.display_code}`} · {MODALITY_LABELS[selected.modality || 'unclassified']}</p>
               </div>
               <button type="button" autoFocus onClick={() => detailDialog.current?.close()} className="rounded-full bg-slate-100 px-3 py-2 text-sm font-bold">Cerrar</button>
             </div>
@@ -818,6 +824,17 @@ export default function SuperAdminArtifacts() {
 
             <section className="mt-5 space-y-2" aria-labelledby="artifact-history-title">
               <h3 id="artifact-history-title" className="text-lg font-black">Historial del dispositivo</h3>
+              {!historyLoading && !historyError && !history.some(event=>event.action==='delivered') && selected.status!=='revoked' && <button type="button" disabled={saving} onClick={async()=>{
+                const id=selected.id
+                const recipient=window.prompt('Destinatario de la entrega física confirmada')
+                if (!recipient?.trim() || !window.confirm('¿Registrar esta entrega física como realizada?')) return
+                setSaving(true);setError('')
+                try {
+                  await apiPost('/superadmin/artifacts/'+encodeURIComponent(id)+'/delivery',{confirmed:true,recipient:recipient.trim()})
+                  await openDetail(id)
+                } catch (err) {setError(err instanceof Error?err.message:'No se pudo registrar la entrega.')}
+                finally {setSaving(false)}
+              }} className="rounded-xl border px-3 py-2 text-sm font-bold disabled:opacity-50">Registrar entrega física</button>}
               {historyError && <p role="alert" className="text-sm text-red-700">{historyError}</p>}
               {historyLoading && <p role="status" className="text-sm">Cargando historial…</p>}
               {!historyLoading && !historyError && history.length === 0 && <p className="text-sm text-slate-500">Aún no hay eventos registrados.</p>}
@@ -826,6 +843,7 @@ export default function SuperAdminArtifacts() {
                   <div className="min-w-0 break-words">
                     <strong>{HISTORY_LABELS[event.action]}</strong>
                     {event.batch && <p className="text-slate-600">{event.batch}</p>}
+                    {(event.previous || event.next) && <p className="break-all text-slate-600">{event.previous ? event.previous+' → ' : ''}{event.next || 'Sin carpeta'}</p>}
                     {event.actor && <p className="break-all text-xs text-slate-500">Operador {event.actor}</p>}
                   </div>
                   <span className="text-xs text-slate-500">{formatDate(event.at)}</span>

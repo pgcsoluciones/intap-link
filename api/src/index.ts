@@ -330,6 +330,7 @@ const requireAdmin = async (c: any, next: any) => {
   const userEmail = String((userRow as any).email || '').trim().toLowerCase()
   if (!adminList.includes(userEmail)) return c.json({ ok: false, error: 'Forbidden' }, 403)
 
+  c.set('adminUserId', String((session as any).user_id))
   await next()
 }
 
@@ -814,7 +815,7 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
 
   const productType = String(body?.product_type || 'other').trim().toLowerCase()
   const modality = body?.modality ?? 'standard'
-  if (modality !== 'standard' && modality !== 'sponsored') {
+  if (!['standard','free','plus','team','sponsored'].includes(modality)) {
     return c.json({ ok: false, error: 'Modalidad inválida.' }, 400)
   }
   const line = modality === 'sponsored' ? 'P' : 'L'
@@ -840,7 +841,7 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
   }
 
   const fingerprint = JSON.stringify([
-    'base-kit-v1',productType,quantity,expiresAt,...(folderId ? [folderId] : []),...(line === 'P' ? [{ modality }] : [])
+    'base-kit-v1',productType,quantity,expiresAt,...(folderId ? [folderId] : []),...(modality !== 'standard' ? [{ modality }] : [])
   ])
 
   const response = (products:any[],status:200|201) =>
@@ -900,7 +901,16 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
         ).bind(id)
       )
 
+      statements.push(c.env.DB.prepare(
+        'INSERT INTO artifact_inventory_classification(artifact_id,modality,created_by) VALUES (?,?,?)'
+      ).bind(id,modality,c.get('adminUserId')),
+      c.env.DB.prepare(
+        "INSERT INTO artifact_inventory_events(artifact_id,action,actor,next_value) VALUES (?,'classified',?,?)"
+      ).bind(id,c.get('adminUserId'),modality))
       if (folderId) {
+        statements.push(c.env.DB.prepare(
+          "INSERT INTO artifact_inventory_events(artifact_id,action,actor,next_value) SELECT ?,'folder_changed',?,name FROM artifact_folders WHERE id=?"
+        ).bind(id,c.get('adminUserId'),folderId))
         statements.push(c.env.DB.prepare(
           'INSERT INTO artifact_folder_members(artifact_id,folder_id) VALUES (?,?)'
         ).bind(id,folderId))
@@ -911,6 +921,7 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
         public_code:publicCode,
         display_code:displayCode,
         product_type:productType,
+        ...(modality !== 'standard' ? {modality} : {}),
         status:'available',
         public_url:publicUrl,
         kit_links:kitBaseLinks(publicUrl)
@@ -1034,6 +1045,7 @@ function normalizeSuperAdminArtifact(c: any, row: any) {
     display_code: row.display_code ?? null,
     product_type: row.product_type,
     destination: row.destination || 'profile',
+    modality: row.modality ?? null,
     kit_bound: Number(row.kit_bound) === 1,
     status: row.status,
     owner_user_id: row.owner_user_id ?? null,
@@ -1059,6 +1071,7 @@ function normalizeSuperAdminArtifact(c: any, row: any) {
 const SUPERADMIN_ARTIFACT_SELECT = `
   SELECT
     a.id, a.public_code, di.display_code, a.product_type, a.status,
+    (SELECT modality FROM artifact_inventory_classification WHERE artifact_id=a.id) AS modality,
     COALESCE(km.destination,'profile') AS destination,
     bk.artifact_id AS base_kit_id,
     CASE WHEN km.artifact_id IS NOT NULL OR bk.artifact_id IS NOT NULL THEN 1 ELSE 0 END AS kit_bound,
@@ -1143,6 +1156,17 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
     conditions.push(`di.product_line='P' AND bk.artifact_id IS NOT NULL
       AND a.status IN ('available','unassigned') AND a.owner_user_id IS NULL AND a.profile_id IS NULL
       AND NOT EXISTS (SELECT 1 FROM sponsor_artifacts WHERE artifact_id=a.id)`)
+  }
+  const modality = c.req.query('modality')
+  if (modality) {
+    if (!['standard','free','plus','team','sponsored','unclassified'].includes(modality)) {
+      return c.json({ok:false,error:'Modalidad inválida.'},400)
+    }
+    if (modality === 'unclassified') conditions.push('NOT EXISTS (SELECT 1 FROM artifact_inventory_classification WHERE artifact_id=a.id)')
+    else {
+      conditions.push('EXISTS (SELECT 1 FROM artifact_inventory_classification WHERE artifact_id=a.id AND modality=?)')
+      bindings.push(modality)
+    }
   }
   const folder = c.req.query('folder')
   if (folder === 'unfiled') {
@@ -1230,16 +1254,41 @@ app.get('/api/v1/superadmin/artifacts/:id/history', requireSuperAdmin('viewer'),
   `).bind(artifact.public_code,artifact.public_code).all<{
     id: string; created_at: string; admin_user_id: string; sponsor_batch_id: string; sponsor_batch_name: string | null
   }>()
-  const events: Array<{ id: string; action: string; at: string; actor?: string; batch?: string }> =
+  const events: Array<{ id: string; action: string; at: string; actor?: string; batch?: string; previous?: string|null; next?: string|null }> =
     assignments.results.map(row => ({
       id: row.id, action: 'sponsor_assigned', at: row.created_at, actor: row.admin_user_id,
       batch: row.sponsor_batch_name ?? row.sponsor_batch_id,
     }))
   if (artifact.created_at) events.push({id:'created',action:'created',at:artifact.created_at})
   if (artifact.activated_at) events.push({id:'activated',action:'activated',at:artifact.activated_at})
-  const eventOrder: Record<string, number> = { created: 0, sponsor_assigned: 1, activated: 2 }
+  const recorded = await c.env.DB.prepare(
+    'SELECT id,action,actor,previous_value,next_value,created_at FROM artifact_inventory_events WHERE artifact_id=? ORDER BY id DESC'
+  ).bind(id).all<{ id:number;action:string;actor:string;previous_value:string|null;next_value:string|null;created_at:string }>()
+  events.push(...recorded.results.map(row => ({
+    id: 'inventory-'+String(row.id).padStart(16,'0'), action: row.action, at:row.created_at, actor:row.actor,
+    previous:row.previous_value,next:row.next_value,
+  })))
+  const eventOrder: Record<string, number> = { created: 0, classified: 1, folder_changed: 2, sponsor_assigned: 3, delivered: 4, activated: 5, status_changed: 6 }
   events.sort((left,right) => right.at.localeCompare(left.at) || eventOrder[right.action] - eventOrder[left.action] || right.id.localeCompare(left.id))
   return c.json({ok:true,data:events},200,{'Cache-Control':'no-store'})
+})
+
+app.post('/api/v1/superadmin/artifacts/:id/delivery', requireSuperAdmin('support'), async (c) => {
+  const id = c.req.param('id')
+  const body = await c.req.json().catch(() => null)
+  const recipient = typeof body?.recipient === 'string' ? body.recipient.trim() : ''
+  if (body?.confirmed !== true || !recipient || recipient.length > 160) {
+    return c.json({ok:false,error:'Confirma la entrega e identifica al destinatario.'},400)
+  }
+  const row = await c.env.DB.prepare(`
+    INSERT INTO artifact_inventory_events(artifact_id,action,actor,next_value)
+    SELECT id,'delivered',?,? FROM intap_artifacts WHERE id=? AND status<>'revoked'
+    ON CONFLICT DO NOTHING RETURNING id
+  `).bind(c.get('adminUserId'),recipient,id).first()
+  if (row) return c.json({ok:true},201)
+  const previous = await c.env.DB.prepare("SELECT next_value FROM artifact_inventory_events WHERE artifact_id=? AND action='delivered'").bind(id).first()
+  if (previous?.next_value === recipient) return c.json({ok:true},200)
+  return c.json({ok:false,error:'Producto inexistente, revocado o con otra entrega registrada.'},409)
 })
 
 app.get('/api/v1/superadmin/artifacts/:id/batch', requireSuperAdmin('viewer'), async (c) => {
@@ -1410,9 +1459,14 @@ app.patch('/api/v1/superadmin/artifacts/:id/status', requireSuperAdmin('support'
     return c.json({ ok: false, error: 'No se puede activar operativamente un producto sin propietario.' }, 409)
   }
 
-  await c.env.DB.prepare(
-    "UPDATE intap_artifacts SET status = ?, updated_at = datetime('now') WHERE id = ?"
-  ).bind(nextStatus, id).run()
+  const [event, update] = await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO artifact_inventory_events(artifact_id,action,actor,previous_value,next_value)
+      SELECT id,'status_changed',?,status,? FROM intap_artifacts WHERE id=? AND status=?
+      AND (?<>'activated' OR owner_user_id IS NOT NULL)`).bind(c.get('adminUserId'),nextStatus,id,currentStatus,nextStatus),
+    c.env.DB.prepare(`UPDATE intap_artifacts SET status=?,updated_at=datetime('now')
+      WHERE id=? AND status=? AND (?<>'activated' OR owner_user_id IS NOT NULL)`).bind(nextStatus,id,currentStatus,nextStatus),
+  ])
+  if (event.meta.changes !== 1 || update.meta.changes !== 1) return c.json({ok:false,error:'El estado cambió. Actualiza la ficha.'},409)
 
   const row = await c.env.DB.prepare(
     SUPERADMIN_ARTIFACT_SELECT + ' WHERE a.id = ? LIMIT 1'

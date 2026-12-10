@@ -46,7 +46,13 @@ export function registerArtifactFolderRoutes(app: any) {
 
   app.delete(root + '/:id', requireSuperAdmin('super_admin'), async (c: any) => {
     // Folder membership is removed by FK cascade. Artifacts are retained.
-    await c.env.DB.prepare('DELETE FROM artifact_folders WHERE id=?').bind(c.req.param('id')).run()
+    const id = c.req.param('id')
+    await c.env.DB.batch([
+      c.env.DB.prepare(`INSERT INTO artifact_inventory_events(artifact_id,action,actor,previous_value)
+        SELECT m.artifact_id,'folder_changed',?,f.name FROM artifact_folder_members m
+        JOIN artifact_folders f ON f.id=m.folder_id WHERE f.id=?`).bind(c.get('adminUserId'),id),
+      c.env.DB.prepare('DELETE FROM artifact_folders WHERE id=?').bind(id),
+    ])
     return c.json({ ok: true })
   })
 
@@ -74,6 +80,14 @@ export function registerArtifactFolderRoutes(app: any) {
     const [verification] = await db.batch<{ valid: number }>([
       db.prepare(`SELECT ${guard} AND (? IS NULL OR EXISTS (SELECT 1 FROM artifact_folders WHERE id=?)) AS valid`)
         .bind(selection,ids.length,folder,folder),
+      db.prepare(`INSERT INTO artifact_inventory_events(artifact_id,action,actor,previous_value,next_value)
+        SELECT a.id,'folder_changed',?,old.name,new.name FROM intap_artifacts a
+        LEFT JOIN artifact_folder_members m ON m.artifact_id=a.id
+        LEFT JOIN artifact_folders old ON old.id=m.folder_id
+        LEFT JOIN artifact_folders new ON new.id=?
+        WHERE a.id IN (SELECT value FROM json_each(?)) AND m.folder_id IS NOT ?
+        AND ${guard} AND (? IS NULL OR new.id IS NOT NULL)`
+      ).bind(c.get('adminUserId'),folder,selection,folder,selection,ids.length,folder),
       move,
     ])
     if (!verification.results[0]?.valid) return c.json({ ok: false, error: 'La selección o la carpeta cambió. Actualiza el inventario.' }, 409)

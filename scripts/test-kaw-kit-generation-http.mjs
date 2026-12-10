@@ -86,7 +86,8 @@ INSERT INTO profiles VALUES
 for(const migration of [
  '0155_artifact_kit_metadata.sql',
  '0156_artifact_base_kits.sql',
- '0157_artifact_folders.sql'
+ '0157_artifact_folders.sql',
+ '0158_artifact_inventory_trace.sql'
 ]){
  db.exec(readFileSync(
   'docs/releases/kawvo-kit-proposed-migrations/'+migration,
@@ -610,6 +611,31 @@ check(sponsoredReviews,200,'Resolver reseñas en perfil patrocinado publicado')
 assert.equal(sponsoredReviews.body.data.redirect_path,'/p/negocio-patrocinado?src=reviews-qr#resenas')
 db.exec("UPDATE sponsored_profiles SET sponsor_id='s2' WHERE id='sponsored-profile'")
 check(await sponsoredResolve('rs'),409,'Rechazar una asociación entre patrocinadores')
+
+// Commercial classification and physical delivery remain separate from activation authority.
+for (const modality of ['free','plus','team']) {
+ const payload={request_id:'modality-test-'+modality+'-0001',modality,product_type:'card'}
+ const created=await post(route,payload)
+ check(created,201,'Modalidad comercial '+modality)
+ assert.equal(created.body.data.modality,modality)
+ const list=await request(inventory+'?modality='+modality)
+ assert.equal(list.body.data.total,1)
+ assert.equal(list.body.data.items[0].id,created.body.data.id)
+ check(await post(route,{...payload,modality:'standard'}),409,'Modalidad protegida por recibo')
+ const path=inventory+'/'+created.body.data.id
+ check(await post(path+'/delivery',{recipient:'Cliente prueba'},'admin'),400,'Entrega exige confirmación')
+ check(await post(path+'/delivery',{recipient:'Cliente prueba',confirmed:true},'owner'),403,'Entrega exige autoridad')
+ check(await post(path+'/delivery',{recipient:'Cliente prueba',confirmed:true}),201,'Entrega registrada')
+ check(await post(path+'/delivery',{recipient:'Cliente prueba',confirmed:true}),200,'Entrega idempotente')
+ check(await post(path+'/delivery',{recipient:'Otro',confirmed:true}),409,'Entrega no sobrescribe historia')
+ check(await request(path+'/status',write('PATCH',{status:'revoked'})),200,'Cambio de estado registrado')
+ const history=await request(path+'/history')
+ assert(history.body.data.some(event=>event.action==='classified'&&event.next===modality&&event.actor==='admin'))
+ assert.equal(history.body.data.filter(event=>event.action==='delivered').length,1)
+ assert(history.body.data.some(event=>event.action==='status_changed'&&event.previous==='available'&&event.next==='revoked'))
+}
+check(await post(route,{request_id:'invalid-modality-0001',modality:'unknown'}),400,'Modalidad desconocida')
+check(await request(inventory+'?modality=unknown'),400,'Filtro de modalidad inválido')
 
 console.log('PASS: GENERACION HTTP KIT COMPLETA')
 db.close()
