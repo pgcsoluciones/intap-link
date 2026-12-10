@@ -1,6 +1,6 @@
 import app from './index'
 import { requireSuperAdmin } from './lib/admin-auth'
-import { generateHumanCode, hashActivationCode } from './artifacts'
+import { generateHumanCode, hashActivationCode, physicalArtifactCode } from './artifacts'
 
 const PRODUCT_TYPES=new Set(['card','ping','bracelet','keychain','stand','qr','other'])
 function clean(v:unknown,max=120){return String(v??'').trim().slice(0,max)}
@@ -16,9 +16,7 @@ app.post('/api/v1/superadmin/sponsors/:id/generate-batch',requireSuperAdmin('sup
   const last=await c.env.DB.prepare("SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line='P'").first()
   const start=Number((last as any)?.last||0)
   if(start+quantity>32767)return c.json({ok:false,error:'Se agotó la numeración de cuatro caracteres para patrocinados.'},409)
-  const chars='0123456789ABCDEFGHJKLMNPQRSTUVWXYZ'
-  const numberLabel=(n:number)=>{let v=n+340,code='';for(let k=0;k<3;k++){code=chars[v%chars.length]+code;v=Math.floor(v/chars.length)}return 'P'+code}
-  const generated:any[]=[];for(let i=0;i<quantity;i++){const a=await buildArtifact(c,productType);generated.push({...a,displayCode:numberLabel(start+i+1),sequenceNumber:start+i+1})}
+  const generated:any[]=[];for(let i=0;i<quantity;i++){const a=await buildArtifact(c,productType);generated.push({...a,displayCode:physicalArtifactCode('P',start+i+1),sequenceNumber:start+i+1})}
   const statements:any[]=[c.env.DB.prepare(`INSERT INTO sponsor_batches (id,sponsor_id,name,quantity,city,zone,notes) VALUES (?,?,?,?,?,?,?)`).bind(batchId,sponsorId,batchName,quantity,city,zone,notes)]
   for(const item of generated){statements.push(c.env.DB.prepare(`INSERT INTO intap_artifacts (id,public_code,product_type,status,created_at,updated_at) VALUES (?,?,?,'available',datetime('now'),datetime('now'))`).bind(item.artifactId,item.publicCode,item.productType));statements.push(c.env.DB.prepare('INSERT INTO artifact_display_identifiers(artifact_id,display_code,product_line,sequence_number) VALUES (?,?,?,?)').bind(item.artifactId,item.displayCode,'P',item.sequenceNumber));statements.push(c.env.DB.prepare(`INSERT INTO artifact_activation_codes (id,artifact_id,activation_code_hash,status,created_at) VALUES (?,?,?,'active',datetime('now'))`).bind(item.activationId,item.artifactId,item.activationHash));statements.push(c.env.DB.prepare(`INSERT INTO sponsor_artifacts (sponsor_id,artifact_id,batch_id,status,artifact_role) VALUES (?,?,?,'available','beneficiary')`).bind(sponsorId,item.artifactId,batchId))}
   await c.env.DB.batch(statements)

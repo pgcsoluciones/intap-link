@@ -24,6 +24,7 @@ import {
   isPublicCodeShape,
   normalizeActivationCode,
   publicArtifactUrl,
+  physicalArtifactCode,
 } from './artifacts'
 
 type Bindings = {
@@ -863,15 +864,7 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
       const publicCode=generateHumanCode(10)
       const activationHash=await hashActivationCode(generateHumanCode(20))
       const seq=first+i
-      const alphabet='0123456789ABCDEFGHJKLMNPQRSTUVWXYZ'
-      let v=seq+340,part=''
-
-      for(let j=0;j<3;j++){
-        part=alphabet[v%alphabet.length]+part
-        v=Math.floor(v/alphabet.length)
-      }
-
-      const displayCode='L'+part
+      const displayCode=physicalArtifactCode('L',seq)
       const publicUrl=publicArtifactUrl(artifactWebOrigin(c),publicCode)
 
       statements.push(
@@ -1214,10 +1207,7 @@ app.post('/api/v1/superadmin/artifacts/kit-expand', requireSuperAdmin('support')
   for(let i=0;i<quantity;i++){
     const destination=destinations[i]
     const id=crypto.randomUUID(), publicCode=generateHumanCode(10), seq=start+i
-    const alphabet='0123456789ABCDEFGHJKLMNPQRSTUVWXYZ'
-    let v=seq+340, part=''
-    for(let j=0;j<3;j++){part=alphabet[v%alphabet.length]+part;v=Math.floor(v/alphabet.length)}
-    const displayCode='L'+part
+    const displayCode=physicalArtifactCode('L',seq)
     statements.push(c.env.DB.prepare("INSERT INTO intap_artifacts(id,public_code,product_type,status,owner_user_id,profile_id,activated_at,created_at,updated_at) SELECT ?,?,?,'activated',user_id,id,datetime('now'),datetime('now'),datetime('now') FROM profiles WHERE id=? AND user_id=? AND is_active=1").bind(id,publicCode,productType,profileId,owner))
     statements.push(c.env.DB.prepare("INSERT INTO artifact_display_identifiers(artifact_id,display_code,product_line,sequence_number) VALUES (?,?,'L',?)").bind(id,displayCode,seq))
     statements.push(c.env.DB.prepare("INSERT INTO artifact_kit_metadata(artifact_id,destination) VALUES (?,?)").bind(id,destination))

@@ -43,3 +43,15 @@ export async function hashActivationCode(value: string): Promise<string> {
 export function publicArtifactUrl(baseUrl: string, publicCode: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/l/${encodeURIComponent(publicCode)}`
 }
+
+const DISPLAY_ALPHABET = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+
+export function physicalArtifactCode(line: 'L' | 'P', sequence: number): string {
+  let value = sequence + 340
+  let suffix = ''
+  for (let digit = 0; digit < 3; digit++) {
+    suffix = DISPLAY_ALPHABET[value % DISPLAY_ALPHABET.length] + suffix
+    value = Math.floor(value / DISPLAY_ALPHABET.length)
+  }
+  return line + suffix
+}
