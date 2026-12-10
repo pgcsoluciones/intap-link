@@ -5,7 +5,6 @@ import { apiGet, apiPost } from '../../lib/api'
 const SCAN_PUBLIC_CODE_KEY = 'kawvo_scan_public_code'
 
 type Phase = 'loading' | 'verified' | 'activated' | 'profile_draft' | 'profile_draft_owner' | 'blocked' | 'error'
-type OwnershipChoice = 'self' | 'different' | null
 
 type ProductInfo = {
   public_code?: string
@@ -14,6 +13,7 @@ type ProductInfo = {
   email?: string
   has_profile?: boolean
   profile_slug?: string | null
+  display_code?: string
 }
 
 export default function ScanActivationEntry() {
@@ -27,7 +27,6 @@ export default function ScanActivationEntry() {
   const [loginUrl, setLoginUrl] = useState('')
   const [message, setMessage] = useState('')
   const [accountEmail, setAccountEmail] = useState('')
-  const [ownershipChoice, setOwnershipChoice] = useState<OwnershipChoice>(null)
   const [busy, setBusy] = useState(false)
 
   const validCode = /^[A-Z2-9]{8,24}$/.test(code)
@@ -49,7 +48,6 @@ export default function ScanActivationEntry() {
 
     setProduct(pending.data)
     setAccountEmail(String(pending.data?.email || ''))
-    setOwnershipChoice(null)
     setPhase('verified')
     return true
   }
@@ -187,7 +185,7 @@ export default function ScanActivationEntry() {
   }
 
   const confirmActivation = async () => {
-    if (busy || ownershipChoice !== 'self' || !accountEmail) return
+    if (busy || !accountEmail) return
     setBusy(true)
     setMessage('')
 
@@ -237,81 +235,33 @@ export default function ScanActivationEntry() {
           )}
 
           {phase === 'verified' && (
-            <>
-              <h1 className="mt-3 text-[28px] font-black leading-tight">Producto confirmado</h1>
-              <div className="mt-5 rounded-2xl border border-emerald-100 bg-emerald-50 p-4">
-                <p className="text-base font-extrabold text-slate-900">{product?.label || 'Producto Kawvo'}</p>
-                <p className="mt-2 text-sm font-bold text-emerald-800">✓ Listo para vincular</p>
-                {accountEmail && <p className="mt-3 text-xs text-slate-500">Sesión actual: {accountEmail}</p>}
+            <div className="py-3">
+              <h1 className="text-[26px] font-black leading-tight">Confirma la activación</h1>
+              <p className="mt-2 text-sm leading-6 text-slate-500">Revisa el dispositivo y la cuenta a la que se vinculará.</p>
+
+              <div className="mt-5 rounded-2xl border border-cyan-200 bg-cyan-50 p-4 text-left">
+                <p className="text-xs font-black uppercase tracking-wide text-cyan-800">{product?.label || 'Producto Kawvo'}</p>
+                <p className="mt-3 text-xs font-bold text-slate-500">Número físico</p>
+                <p className="mt-1 text-lg font-black text-slate-950">{product?.display_code || 'No disponible en el registro'}</p>
+                <p className="mt-3 text-xs font-bold text-slate-500">Cuenta</p>
+                <p className="mt-1 break-all text-sm font-extrabold text-slate-950">{accountEmail || 'No disponible'}</p>
+                <p className="mt-3 text-xs font-bold text-slate-500">Perfil de destino</p>
+                <p className="mt-1 text-sm font-semibold text-slate-700">
+                  {product?.has_profile
+                    ? `/${product?.profile_slug || 'perfil actual'}`
+                    : 'Se configurará después de activar el producto.'}
+                </p>
               </div>
-
-              {!ownershipChoice && (
-                <div className="mt-5">
-                  <h2 className="text-lg font-black">¿Para quién es este producto?</h2>
-                  <button
-                    type="button"
-                    onClick={() => setOwnershipChoice('self')}
-                    disabled={busy}
-                    className="mt-4 w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-extrabold text-white disabled:opacity-40"
-                  >
-                    Es para mí
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOwnershipChoice('different')}
-                    disabled={busy}
-                    className="mt-3 w-full rounded-2xl border border-slate-200 bg-white px-4 py-4 text-sm font-extrabold text-slate-700 disabled:opacity-40"
-                  >
-                    Es para otra persona
-                  </button>
-                </div>
-              )}
-
-              {ownershipChoice === 'self' && (
-                <div className="mt-5 rounded-2xl border border-cyan-200 bg-cyan-50 p-4">
-                  <p className="text-sm font-black text-cyan-900">Vincular a mi cuenta</p>
-                  <p className="mt-2 text-sm leading-6 text-slate-700">
-                    {product?.has_profile
-                      ? `Se vinculará a tu perfil${product?.profile_slug ? ` /${product.profile_slug}` : ''}.`
-                      : 'Se vinculará a tu cuenta y al perfil que crearás a continuación.'}
-                  </p>
-                  {accountEmail && <p className="mt-2 text-xs font-bold text-slate-500">{accountEmail}</p>}
-                </div>
-              )}
-
-              {ownershipChoice === 'different' && (
-                <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4">
-                  <p className="text-sm font-black text-amber-900">Usar otra cuenta</p>
-                  <p className="mt-2 text-sm leading-6 text-slate-700">
-                    {accountEmail ? `Cerraremos la sesión de ${accountEmail}.` : 'Cerraremos la sesión actual.'} Luego la otra persona podrá acceder o crear su cuenta.
-                  </p>
-                </div>
-              )}
 
               {message && <p className="mt-4 rounded-xl bg-rose-50 px-3 py-3 text-xs font-semibold leading-5 text-rose-700">{message}</p>}
 
-              {ownershipChoice === 'self' && (
-                <>
-                  <button type="button" onClick={confirmActivation} disabled={busy} className="mt-5 w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-extrabold text-white disabled:opacity-40">
-                    {busy ? 'Activando…' : 'Vincular a mi perfil'}
-                  </button>
-                  <button type="button" onClick={() => setOwnershipChoice(null)} disabled={busy} className="mt-3 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3.5 text-sm font-extrabold text-slate-600 disabled:opacity-40">
-                    Volver
-                  </button>
-                </>
-              )}
-
-              {ownershipChoice === 'different' && (
-                <>
-                  <button type="button" onClick={() => void continueWithDifferentUser()} disabled={busy} className="mt-5 w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-extrabold text-white disabled:opacity-40">
-                    {busy ? 'Cerrando sesión…' : 'Cerrar sesión y continuar'}
-                  </button>
-                  <button type="button" onClick={() => setOwnershipChoice(null)} disabled={busy} className="mt-3 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3.5 text-sm font-extrabold text-slate-600 disabled:opacity-40">
-                    Volver
-                  </button>
-                </>
-              )}
-            </>
+              <button type="button" onClick={confirmActivation} disabled={busy || !accountEmail} className="mt-5 w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-extrabold text-white disabled:opacity-40">
+                {busy ? 'Activando…' : 'Confirmar y vincular'}
+              </button>
+              <button type="button" onClick={() => void continueWithDifferentUser()} disabled={busy} className="mt-3 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3.5 text-sm font-extrabold text-slate-600 disabled:opacity-40">
+                {busy ? 'Procesando…' : 'Usar otra cuenta'}
+              </button>
+            </div>
           )}
 
           {(phase === 'profile_draft' || phase === 'profile_draft_owner') && (

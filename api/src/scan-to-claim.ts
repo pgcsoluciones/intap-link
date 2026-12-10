@@ -199,10 +199,11 @@ app.get('/api/v1/me/artifacts/scan/pending', requireScanAuth, async (c: any) => 
   const intentHash = await sha256Hex(rawIntent)
   const row = await c.env.DB.prepare(
     `SELECT i.id AS intent_id, i.artifact_id, i.activation_code_id,
-            a.public_code, a.product_type, a.status
+            a.public_code, a.product_type, a.status, di.display_code
        FROM artifact_activation_intents i
        JOIN intap_artifacts a ON a.id = i.artifact_id
        JOIN artifact_activation_codes ac ON ac.id = i.activation_code_id
+       LEFT JOIN artifact_display_identifiers di ON di.artifact_id = a.id
       WHERE i.intent_hash = ?
         AND i.status = 'active'
         AND i.revoked_at IS NULL
@@ -230,6 +231,7 @@ app.get('/api/v1/me/artifacts/scan/pending', requireScanAuth, async (c: any) => 
     ok: true,
     data: {
       public_code: String((row as any).public_code),
+      display_code: String((row as any).display_code || ''),
       product_type: String((row as any).product_type || 'other'),
       label: productLabel(String((row as any).product_type || 'other')),
       email: String((user as any)?.email || ''),
