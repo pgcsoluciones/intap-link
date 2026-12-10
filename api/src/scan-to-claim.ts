@@ -277,6 +277,12 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
     `SELECT id, slug FROM profiles WHERE user_id = ? LIMIT 1`,
   ).bind(userId).first()
 
+  // The directory's historical restriction must also hold for direct scans.
+  // Never consume another device into an existing Intapcard Free/Link profile.
+  if (String((identity as any)?.email || '').trim().toLowerCase() === 'intapcard@gmail.com' && profile) {
+    return c.json({ ok: false, error: 'Esta cuenta ya tiene un perfil Free/Link. El producto no fue utilizado.', code: 'intap_existing_free_profile' }, 409)
+  }
+
   const needsProfile = !profile
   const profileId = profile ? String((profile as any).id) : crypto.randomUUID()
   const temporarySlug = profile

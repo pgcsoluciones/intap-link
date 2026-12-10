@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { apiGet, apiPost } from '../../lib/api'
+import { apiGet, apiPost, INTAP_ACTIVE_TAB_STORAGE } from '../../lib/api'
 
 const SCAN_PUBLIC_CODE_KEY = 'kawvo_scan_public_code'
 
@@ -199,6 +199,20 @@ export default function ScanActivationEntry() {
     }
 
     clearCode()
+    // Explicit confirmation authorizes selecting only the newly claimed profile.
+    // The existing selector endpoint verifies ownership and rotates the tab token.
+    if (accountEmail.trim().toLowerCase() === 'intapcard@gmail.com') {
+      const selected: any = await apiPost('/me/intapcard/active-account', {
+        kind: 'free', id: String(result.data?.profile_id || '')
+      }).catch(() => ({ ok: false }))
+      const token = String(selected.data?.tab_token || '')
+      if (!selected.ok || !/^[a-f0-9]{32}$/.test(token)) {
+        sessionStorage.removeItem(INTAP_ACTIVE_TAB_STORAGE)
+        navigate('/admin/accounts', { replace: true })
+        return
+      }
+      sessionStorage.setItem(INTAP_ACTIVE_TAB_STORAGE, token)
+    }
     await apiPost('/me/notifications/welcome', {}).catch(() => undefined)
 
     const meAfterActivation: any = await apiGet('/me').catch(() => ({ ok: false }))

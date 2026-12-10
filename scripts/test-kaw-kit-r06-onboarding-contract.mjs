@@ -43,3 +43,9 @@ assert.match(runner, /pages deploy app\/dist --project-name intap-web2/)
 assert.match(runner, /pages deploy web\/dist --project-name intap-link/)
 assert.match(runner, /PAGES_BRANCH='r06-kaw-kit'/)
 assert.doesNotMatch(runner, /deploy:production/)
+
+// Intapcard direct scans must not bypass the historical selector restriction.
+assert.ok(scanClaim.indexOf("code: 'intap_existing_free_profile'") < scanClaim.indexOf('const statements: any[] = []', scanClaim.indexOf("code: 'intap_existing_free_profile'")))
+assert.match(scanEntry, /apiPost\('\/me\/intapcard\/active-account', \{\s*kind: 'free', id: String\(result.data\?\.profile_id/)
+assert.ok(scanEntry.indexOf('sessionStorage.setItem(INTAP_ACTIVE_TAB_STORAGE, token)') < scanEntry.indexOf("const meAfterActivation"))
+console.log('Intapcard scan selection and overwrite guard contract PASS')
