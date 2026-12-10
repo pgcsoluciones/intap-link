@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS artifact_inventory_classification (
   artifact_id TEXT PRIMARY KEY REFERENCES intap_artifacts(id) ON DELETE CASCADE,
-  modality TEXT NOT NULL CHECK(modality IN ('standard','free','plus','team','sponsored')),
+  modality TEXT NOT NULL CHECK(modality IN ('standard','free','plus','team','sponsored','sponsor_master')),
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

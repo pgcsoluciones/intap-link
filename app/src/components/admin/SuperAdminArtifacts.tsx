@@ -78,7 +78,7 @@ const CODE_LABELS: Record<CodeStatus, string> = {
 
 type ArtifactHistoryEvent = { id: string; action: string; at: string; actor?: string; batch?: string; previous?: string|null; next?: string|null }
 const HISTORY_LABELS: Record<string, string> = { created: 'Generado', sponsor_assigned: 'Asignado a patrocinador', activated: 'Activado', classified: 'Clasificación comercial', folder_changed: 'Cambio de carpeta', delivered: 'Entrega registrada', status_changed: 'Cambio de estado' }
-const MODALITY_LABELS: Record<string,string> = { standard:'Kawlink estándar', free:'Free', plus:'Plus', team:'Team', sponsored:'Patrocinado', unclassified:'Sin modalidad registrada' }
+const MODALITY_LABELS: Record<string,string> = { standard:'Kawlink estándar', free:'Free', plus:'Plus', team:'Team', sponsored:'Patrocinado', sponsor_master:'Master Patrocinador', unclassified:'Sin modalidad registrada' }
 
 type InventoryFolder = { id: string; name: string; total: number }
 const FOLDERS_ENDPOINT = '/superadmin/artifact-folders'
@@ -619,9 +619,10 @@ export default function SuperAdminArtifacts() {
               Modalidad comercial del lote
               <span className="block font-normal">Free, Plus y Team clasifican el stock. La activación y los permisos conservan sus flujos vigentes.</span>
               <select value={generationMode} onChange={event => setGenerationMode(event.target.value)} className="mt-2 block w-full min-w-0 rounded-xl border p-2">
-                {Object.entries(MODALITY_LABELS).filter(([value])=>value!=='unclassified').map(([value,label])=><option key={value} value={value}>{label}</option>)}
+                {Object.entries(MODALITY_LABELS).filter(([value])=>value!=='unclassified'&&value!=='sponsor_master').map(([value,label])=><option key={value} value={value}>{label}</option>)}
               </select>
             </label>
+            <div className="mt-3 flex flex-wrap gap-2 text-sm"><a className="rounded-lg border px-3 py-2 font-bold" href="/superadmin/sponsors">Master Patrocinador</a><a className="rounded-lg border px-3 py-2 font-bold" href="/superadmin/kawmed">Códigos KawMed</a></div>
             <label className="mt-5 block text-xs font-black text-slate-600">
               Carpeta del lote
               <select value={generationFolder} onChange={event => setGenerationFolder(event.target.value)} className="mt-2 block w-full min-w-0 rounded-xl border p-2">

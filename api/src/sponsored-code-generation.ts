@@ -71,17 +71,50 @@ app.post('/api/v1/superadmin/sponsors/:id/generate-batch',requireSuperAdmin('sup
 })
 
 app.post('/api/v1/superadmin/sponsors/:id/generate-master',requireSuperAdmin('super_admin'),async(c:any)=>{
-  const sponsorId=String(c.req.param('id')||'');const sponsor=await c.env.DB.prepare(`SELECT id,master_artifact_id FROM sponsor_tenants WHERE id=? LIMIT 1`).bind(sponsorId).first();if(!sponsor)return c.json({ok:false,error:'Patrocinador no encontrado.'},404)
-  if((sponsor as any).master_artifact_id){const existing=await c.env.DB.prepare(`SELECT public_code FROM intap_artifacts WHERE id=? LIMIT 1`).bind(String((sponsor as any).master_artifact_id)).first();if(existing){const publicCode=String((existing as any).public_code);const publicUrl=masterAccessUrl(c,publicCode);return c.json({ok:true,data:{public_code:publicCode,public_url:publicUrl,activation_url:publicUrl,already_exists:true}})}}
-  const item=await buildArtifact(c,'keychain')
-  await c.env.DB.batch([
-    c.env.DB.prepare(`INSERT INTO intap_artifacts (id,public_code,product_type,status,created_at,updated_at) VALUES (?,?,'keychain','available',datetime('now'),datetime('now'))`).bind(item.artifactId,item.publicCode),
-    c.env.DB.prepare(`INSERT INTO artifact_activation_codes (id,artifact_id,activation_code_hash,status,created_at) VALUES (?,?,?,'active',datetime('now'))`).bind(item.activationId,item.artifactId,item.activationHash),
-    c.env.DB.prepare(`INSERT INTO sponsor_artifacts (sponsor_id,artifact_id,status,artifact_role) VALUES (?,?,'available','master')`).bind(sponsorId,item.artifactId),
-    c.env.DB.prepare(`UPDATE sponsor_tenants SET master_artifact_id=?,updated_at=datetime('now') WHERE id=?`).bind(item.artifactId,sponsorId),
-  ])
-  const publicUrl=masterAccessUrl(c,item.publicCode)
-  return c.json({ok:true,data:{public_code:item.publicCode,public_url:publicUrl,activation_url:publicUrl,already_exists:false}},201)
+  const sponsorId=String(c.req.param('id')||'')
+  const db:D1Database=c.env.DB
+  async function readExisting(){
+    const existing=await db.prepare(`SELECT a.public_code,di.display_code,bk.artifact_id AS base_kit_id
+      FROM sponsor_tenants st JOIN intap_artifacts a ON a.id=st.master_artifact_id
+      JOIN sponsor_artifacts sa ON sa.artifact_id=a.id AND sa.sponsor_id=st.id AND sa.artifact_role='master'
+      LEFT JOIN artifact_display_identifiers di ON di.artifact_id=a.id
+      LEFT JOIN artifact_base_kits bk ON bk.artifact_id=a.id WHERE st.id=?`).bind(sponsorId).first<{public_code:string;display_code:string|null;base_kit_id:string|null}>()
+    if(!existing)return null
+    const publicUrl=masterAccessUrl(c,existing.public_code)
+    return c.json({ok:true,data:{public_code:existing.public_code,display_code:existing.display_code,public_url:publicUrl,activation_url:publicUrl,kit_links:existing.base_kit_id?kitBaseLinks(publicUrl):null,already_exists:true}})
+  }
+  const sponsor=await db.prepare('SELECT id,is_active,master_artifact_id FROM sponsor_tenants WHERE id=? LIMIT 1').bind(sponsorId).first<{id:string;is_active:number;master_artifact_id:string|null}>()
+  if(!sponsor)return c.json({ok:false,error:'Patrocinador no encontrado.'},404)
+  const existing=await readExisting()
+  if(existing)return existing
+  if(sponsor.master_artifact_id||Number(sponsor.is_active)!==1)return c.json({ok:false,error:'Master inconsistente o patrocinador inactivo.'},409)
+  const actor=String(c.get('adminUserId'))
+  for(let attempt=0;attempt<3;attempt++){
+    const last=await db.prepare("SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line='P'").first<{last:number}>()
+    const sequence=Number(last?.last||0)+1
+    if(sequence>32767)return c.json({ok:false,error:'Serie física agotada.'},409)
+    const item=await buildArtifact(c,'keychain'),displayCode=physicalArtifactCode('P',sequence),publicUrl=masterAccessUrl(c,item.publicCode)
+    const code={id:item.artifactId,public_code:item.publicCode,display_code:displayCode,product_type:'keychain',status:'available',modality:'sponsor_master',public_url:publicUrl,kit_links:kitBaseLinks(publicUrl)}
+    try{
+      await db.batch([
+        db.prepare(`INSERT INTO intap_artifacts(id,public_code,product_type,status,created_at,updated_at)
+          SELECT ?,?,'keychain','available',datetime('now'),datetime('now')
+          FROM sponsor_tenants WHERE id=? AND is_active=1 AND master_artifact_id IS NULL`).bind(item.artifactId,item.publicCode,sponsorId),
+        ...baseKitRecords(db,item.artifactId,'sponsor_master',actor),
+        db.prepare("INSERT INTO artifact_display_identifiers(artifact_id,display_code,product_line,sequence_number) VALUES (?,?,'P',?)").bind(item.artifactId,displayCode,sequence),
+        db.prepare("INSERT INTO artifact_activation_codes(id,artifact_id,activation_code_hash,status,created_at) VALUES (?,?,?,'active',datetime('now'))").bind(item.activationId,item.artifactId,item.activationHash),
+        db.prepare("INSERT INTO sponsor_artifacts(sponsor_id,artifact_id,status,artifact_role) VALUES (?,?,'available','master')").bind(sponsorId,item.artifactId),
+        db.prepare("UPDATE sponsor_tenants SET master_artifact_id=?,updated_at=datetime('now') WHERE id=? AND master_artifact_id IS NULL").bind(item.artifactId,sponsorId),
+        db.prepare('INSERT INTO artifact_kit_requests(id,fingerprint,response_json) VALUES (?,?,?)').bind(crypto.randomUUID(),JSON.stringify(['base-kit-v1','keychain',1,null,{modality:'sponsor_master',sponsorId}]),JSON.stringify([code])),
+      ])
+    }catch(error){
+      const existing=await readExisting();if(existing)return existing
+      if(attempt<2&&/UNIQUE constraint failed: (artifact_display_identifiers\.|intap_artifacts\.public_code)/i.test(String(error)))continue
+      return c.json({ok:false,error:'No se pudo generar el Master. Actualiza el patrocinador.'},409)
+    }
+    return c.json({ok:true,data:{...code,activation_url:publicUrl,already_exists:false}},201)
+  }
+  return c.json({ok:false,error:'Conflicto de inventario.'},409)
 })
 
 export default app

@@ -977,6 +977,22 @@ app.get('/api/v1/public/artifacts/:publicCode/resolve', async (c) => {
   if (parsed.destination && !artifact.base_kit_id) {
     return c.json({ ok: false, error: 'Enlace no encontrado.' }, 404)
   }
+  // Master ownership is accredited by sponsor membership, not a normal artifact claim.
+  // Resolve complementary links only for the current, exact, published Master association.
+  if (parsed.destination && artifact.base_kit_id && !artifact.profile_id && !['suspended','revoked'].includes(String(artifact.status)) && (await c.env.DB.prepare("SELECT 1 FROM artifact_inventory_classification ic JOIN intap_artifacts a ON a.id=ic.artifact_id WHERE a.public_code=? AND ic.modality='sponsor_master'").bind(publicCode).first())) {
+    const master = await c.env.DB.prepare(`
+      SELECT sp.id,sp.username FROM intap_artifacts a
+      JOIN artifact_inventory_classification ic ON ic.artifact_id=a.id AND ic.modality='sponsor_master'
+      JOIN sponsor_artifacts sa ON sa.artifact_id=a.id AND sa.artifact_role='master' AND sa.status<>'inactive'
+      JOIN sponsor_tenants st ON st.id=sa.sponsor_id AND st.master_artifact_id=a.id
+      JOIN sponsored_profiles sp ON sp.sponsor_id=st.id AND sp.profile_role='sponsor_owner'
+      JOIN sponsor_members sm ON sm.sponsor_id=st.id AND sm.user_id=sp.user_id AND sm.role='owner' AND sm.status='active'
+      WHERE a.public_code=? AND a.status NOT IN ('suspended','revoked')
+        AND sp.status='published' AND sp.username IS NOT NULL AND sp.username<>''
+      LIMIT 1
+    `).bind(publicCode).first<{id:string;username:string}>()
+    if (master) return c.json({ok:true,data:{public_code:publicCode,profile_id:master.id,redirect_path:'/p'+kitRedirectPath(master.username,parsed.destination)}},200,{'Cache-Control':'no-store, no-cache, must-revalidate, max-age=0'})
+  }
   if (!['activated'].includes(String(artifact.status))) {
     return c.json({ ok: false, error: 'Artefacto no disponible.' }, 410)
   }
@@ -1153,7 +1169,7 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
   }
   const modality = c.req.query('modality')
   if (modality) {
-    if (!['standard','free','plus','team','sponsored','unclassified'].includes(modality)) {
+    if (!['standard','free','plus','team','sponsored','sponsor_master','unclassified'].includes(modality)) {
       return c.json({ok:false,error:'Modalidad inválida.'},400)
     }
     if (modality === 'unclassified') conditions.push('NOT EXISTS (SELECT 1 FROM artifact_inventory_classification WHERE artifact_id=a.id)')
