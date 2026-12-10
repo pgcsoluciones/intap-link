@@ -75,7 +75,7 @@ const CODE_LABELS: Record<CodeStatus, string> = {
   none: 'Sin código',
 }
 
-const PAGE_SIZE = 15
+const PAGE_SIZES = [25, 50, 100]
 
 function destinationLabel(value?: string) { return value==='banks'?'Cuentas bancarias':value==='reviews'?'Reseñas':'Presentación' }
 
@@ -130,7 +130,9 @@ export default function SuperAdminArtifacts() {
   const [total, setTotal] = useState(0)
   const [stats, setStats] = useState({total:0,available:0,activated:0,suspended:0})
   const inventoryRequest = useRef(0)
-  const appliedFilters = useRef({query:'',status:'',product:''})
+  const [destinationFilter, setDestinationFilter] = useState('')
+  const [pageSize, setPageSize] = useState(PAGE_SIZES[0])
+  const appliedFilters = useRef({query:'',status:'',product:'',destination:'',pageSize:PAGE_SIZES[0]})
   const [selected, setSelected] = useState<ArtifactItem | null>(null)
   const detailDialog = useRef<HTMLDialogElement>(null)
   const detailRequest = useRef(0)
@@ -172,12 +174,14 @@ export default function SuperAdminArtifacts() {
 
   const loadInventory = async (targetPage = 1, filters = appliedFilters.current) => {
     const request = ++inventoryRequest.current
+    const size = filters.pageSize
     setLoadingInventory(true)
     try {
-      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((targetPage - 1) * PAGE_SIZE) })
+      const params = new URLSearchParams({ limit: String(size), offset: String((targetPage - 1) * size) })
       if (filters.query.trim()) params.set('q', filters.query.trim())
       if (filters.status) params.set('status', filters.status)
       if (filters.product) params.set('product_type', filters.product)
+      if (filters.destination) params.set('destination', filters.destination)
       const [artifactsJson, subscribersJson]: any[] = await Promise.all([
         apiGet(`/superadmin/artifacts?${params.toString()}`),
         apiGet('/superadmin/subscribers?limit=100'),
@@ -186,12 +190,13 @@ export default function SuperAdminArtifacts() {
       if (request !== inventoryRequest.current) return
       if (!artifactsJson?.ok || !Number.isSafeInteger(artifactsJson.data?.total) || !artifactsJson.data?.stats) throw new Error(artifactsJson?.error || 'No se pudo cargar el inventario completo.')
       const items = artifactsJson.data.items
-      const lastPage = Math.max(1, Math.ceil(artifactsJson.data.total / PAGE_SIZE))
+      const lastPage = Math.max(1, Math.ceil(artifactsJson.data.total / size))
       if (targetPage > lastPage) { await loadInventory(lastPage, filters); return }
       setArtifacts(Array.isArray(items) ? items : [])
       setTotal(artifactsJson.data.total)
       setStats(artifactsJson.data.stats)
       setPage(targetPage)
+      setPageSize(size)
 
       if (subscribersJson?.ok) {
         const subscribers = subscribersJson.data?.subscribers || subscribersJson.data || []
@@ -213,8 +218,8 @@ export default function SuperAdminArtifacts() {
     }
   }
 
-  const searchInventory = (product = productFilter) => {
-    const filters = {query,status:statusFilter,product}
+  const searchInventory = (product = productFilter, size = appliedFilters.current.pageSize) => {
+    const filters = {query,status:statusFilter,product,destination:destinationFilter,pageSize:size}
     appliedFilters.current = filters
     void loadInventory(1, filters)
   }
@@ -225,11 +230,11 @@ export default function SuperAdminArtifacts() {
     if (selectedId && dialog && !dialog.open) dialog.showModal()
   }, [selectedId])
 
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const safePage = Math.min(page, pageCount)
   const pagedArtifacts = artifacts
-  const shownFrom = total ? (safePage - 1) * PAGE_SIZE + 1 : 0
-  const shownTo = Math.min(safePage * PAGE_SIZE, total)
+  const shownFrom = total ? (safePage - 1) * pageSize + 1 : 0
+  const shownTo = Math.min(safePage * pageSize, total)
 
   async function generateKits(quantity:number) {
     if(saving || batchRunning) return
@@ -616,11 +621,20 @@ export default function SuperAdminArtifacts() {
 
         <section className="rounded-3xl bg-white p-6 shadow-sm md:p-8">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div><p className="text-xs font-black uppercase tracking-[0.2em] text-slate-400">Inventario</p><h2 className="mt-1 text-2xl font-black">Productos generados</h2><p className="mt-1 text-xs text-slate-400">15 códigos por página para mantener la gestión rápida y ordenada.</p></div>
+            <div><p className="text-xs font-black uppercase tracking-[0.2em] text-slate-400">Inventario</p><h2 className="mt-1 text-2xl font-black">Productos generados</h2></div>
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <input value={query} onChange={event => setQuery(event.target.value.toUpperCase())} placeholder="Código físico, público, email o slug" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-emerald-400" />
               <select value={productFilter} onChange={event => { setProductFilter(event.target.value); searchInventory(event.target.value) }} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold"><option value="">Todos los productos</option>{PRODUCT_TYPES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
               <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold"><option value="">Todos los estados</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+              <select aria-label="Destino" value={destinationFilter} onChange={event => setDestinationFilter(event.target.value)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold">
+                <option value="">Todos los destinos</option>
+                <option value="profile">Presentación</option>
+                <option value="banks">Cuentas bancarias</option>
+                <option value="reviews">Reseñas</option>
+              </select>
+              <select aria-label="Códigos por página" value={pageSize} onChange={event => searchInventory(productFilter, Number(event.target.value))} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold">
+                {PAGE_SIZES.map(size => <option key={size} value={size}>{size} por página</option>)}
+              </select>
               <button onClick={() => searchInventory()} className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-black text-white">Buscar</button>
             </div>
           </div>

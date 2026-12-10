@@ -1059,6 +1059,10 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
   const offset = rawOffset
   const productType = String(c.req.query('product_type') || '').trim()
   const status = String(c.req.query('status') || '').trim().toLowerCase()
+  const destination = String(c.req.query('destination') || '').trim()
+  if (destination && !isKitDestination(destination)) {
+    return c.json({ ok: false, error: 'Destino inválido.' }, 400)
+  }
   const q = String(c.req.query('q') || '').trim()
   if (productType && !(ARTIFACT_PRODUCT_TYPES as readonly string[]).includes(productType)) {
     return c.json({ ok: false, error: 'Tipo de producto inválido.' }, 400)
@@ -1072,6 +1076,10 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
   const bindings: unknown[] = []
   if (status) { conditions.push('a.status = ?'); bindings.push(status) }
   if (productType) { conditions.push('a.product_type = ?'); bindings.push(productType) }
+  if (destination) {
+    conditions.push("(COALESCE(km.destination, 'profile') = ? OR bk.artifact_id IS NOT NULL)")
+    bindings.push(destination)
+  }
   const parsed = parseKitPublicCode(q)
   if (parsed?.destination) {
     conditions.push('a.public_code = ? AND bk.artifact_id IS NOT NULL')
@@ -1089,6 +1097,7 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
     ).bind(...bindings, limit, offset).all(),
     c.env.DB.prepare(`SELECT COUNT(*) AS total FROM intap_artifacts a
       LEFT JOIN artifact_display_identifiers di ON di.artifact_id = a.id
+      LEFT JOIN artifact_kit_metadata km ON km.artifact_id = a.id
       LEFT JOIN artifact_base_kits bk ON bk.artifact_id = a.id
       LEFT JOIN users u ON u.id = a.owner_user_id
       LEFT JOIN profiles p ON p.id = a.profile_id` + where).bind(...bindings).first<{total:number}>(),

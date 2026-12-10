@@ -488,5 +488,23 @@ assert(filtered.body.data.items.every(item=>item.product_type==='qr'&&item.statu
 check(await request(inventory+'?offset=-1'),400,'Offset invalido')
 check(await request(inventory+'?product_type=invalid'),400,'Tipo invalido')
 check(await request(inventory+'?limit=15',{},null),401,'Inventario requiere sesion')
+for (const limit of [25,50,100]) {
+ const page=await request(inventory+'?limit='+limit+'&offset='+limit)
+ check(page,200,'Tamaño seleccionable')
+ assert.equal(page.body.data.items.length,limit)
+ assert.equal(page.body.data.offset,limit)
+}
+for (const destination of ['banks','reviews']) {
+ const page=await request(inventory+'?limit=100&destination='+destination)
+ check(page,200,'Filtro por destino')
+ assert.equal(page.body.data.total,db.prepare(`
+   SELECT COUNT(*) AS n FROM intap_artifacts a
+   WHERE EXISTS (SELECT 1 FROM artifact_base_kits bk WHERE bk.artifact_id=a.id)
+      OR EXISTS (SELECT 1 FROM artifact_kit_metadata km WHERE km.artifact_id=a.id AND km.destination=?)
+ `).get(destination).n)
+ assert(page.body.data.items.some(item=>item.kit_links))
+ assert(page.body.data.items.every(item=>item.kit_links||item.destination===destination))
+}
+check(await request(inventory+'?destination=invalid'),400,'Destino inválido')
 console.log('PASS: GENERACION HTTP KIT COMPLETA')
 db.close()
