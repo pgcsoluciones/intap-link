@@ -2822,9 +2822,7 @@ me.get('/plan-impact-preview', async (c) => {
     return c.json({ ok: false, error: `target must be one of: ${VALID_PLANS.join(', ')}` }, 400)
   }
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id, plan_id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const profileId    = (profile as any).id
@@ -2922,9 +2920,7 @@ me.post('/retention/selection', async (c) => {
     return c.json({ ok: false, error: 'keep_ids array required (must have at least one item)' }, 400)
   }
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
   const profileId = (profile as any).id
 
@@ -3136,9 +3132,7 @@ app.route('/api/v1/me', me)
 app.get('/api/v1/entitlements', requireAuth, async (c) => {
   const userId = c.get('userId') as string
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id, plan_id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const profileId = (profile as any).id
@@ -3446,9 +3440,7 @@ app.post('/api/v1/profile/gallery/upload', requireAuth, async (c) => {
   const userId = c.get('userId') as string
 
   // Resolve profile from session — NEVER trust profileId from frontend
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const profileId = (profile as any).id
@@ -4528,7 +4520,7 @@ app.patch('/api/v1/superadmin/subscribers/:userId/bank-limit', requireSuperAdmin
   }
 
   const profile = await c.env.DB.prepare(
-    `SELECT id, plan_id FROM profiles WHERE user_id = ? LIMIT 1`
+    `SELECT id, plan_id FROM profiles WHERE user_id = ?1 AND (SELECT COUNT(*) FROM profiles WHERE user_id = ?1) = 1 LIMIT 1`
   ).bind(targetUserId).first()
 
   if (!profile) return c.json({ ok: false, error: 'Profile not found' }, 404)
@@ -4620,7 +4612,7 @@ app.patch('/api/v1/superadmin/subscribers/:userId/plan', requireSuperAdmin('supp
 
   // Fetch current profile (need profile_id and old plan)
   const profileRow = await c.env.DB.prepare(
-    `SELECT id, plan_id FROM profiles WHERE user_id = ? LIMIT 1`
+    `SELECT id, plan_id FROM profiles WHERE user_id = ?1 AND (SELECT COUNT(*) FROM profiles WHERE user_id = ?1) = 1 LIMIT 1`
   ).bind(targetUserId).first<{ id: string; plan_id: string }>()
   if (!profileRow) return c.json({ ok: false, error: 'Profile not found' }, 404)
 
