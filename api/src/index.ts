@@ -3,7 +3,7 @@ import { sponsoredMultiProfileAccess } from './sponsored-multiprofile-access'
 import { baseKitRecords } from './base-kit-records'
 import { registerArtifactFolderRoutes } from './artifact-folders'
 import { kitRedirectPath, isKitDestination, parseKitPublicCode, kitBaseLinks } from './kit-destinations'
-import { readIntapSelection, matchesActiveIntapTab } from './intap-active-account'
+import { readIntapSelection, matchesActiveIntapTab, resolveClassicEditorProfile } from './intap-active-account'
 import { registerLinkReviewRoutes } from './reviews/link-adapter'
 import { registerSponsoredReviewRoutes } from './reviews/sponsored-adapter'
 import { registerMedicalProfileRoutes } from './routes/medical-profile'
@@ -1938,9 +1938,7 @@ me.put('/profile', async (c) => {
   let body: any = {}
   try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id, plan_id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const name = body.name !== undefined ? String(body.name || '').trim() : undefined
@@ -2045,9 +2043,7 @@ me.put('/profile', async (c) => {
 me.post('/profile/avatar', async (c) => {
   const userId = c.get('userId') as string
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const fd = await c.req.formData()
@@ -2082,7 +2078,7 @@ me.post('/profile/avatar', async (c) => {
 
 me.post('/profile/hero', async (c) => {
   const userId = c.get('userId') as string
-  const profile = await c.env.DB.prepare(`SELECT id FROM profiles WHERE user_id=? LIMIT 1`).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ok:false,error:'Perfil no encontrado'},404)
   const fd=await c.req.formData(); const fileVal=fd.get('file')
   if (!(fileVal && typeof fileVal==='object' && 'name' in (fileVal as any) && 'stream' in (fileVal as any))) return c.json({ok:false,error:'Archivo requerido'},400)
@@ -2119,9 +2115,7 @@ me.put('/profile/slug', async (c) => {
   if (RESERVED_SLUGS.has(newSlug))
     return c.json({ ok: false, error: 'Slug reservado' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id, slug FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   if ((profile as any).slug === newSlug) return c.json({ ok: true, slug: newSlug })
@@ -2140,9 +2134,7 @@ me.put('/profile/slug', async (c) => {
 
 me.get('/contact', async (c) => {
   const userId = c.get('userId') as string
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const contact = await c.env.DB.prepare(
@@ -2156,9 +2148,7 @@ me.put('/contact', async (c) => {
   let body: any = {}
   try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const waRaw = body.whatsapp_number !== undefined ? body.whatsapp_number : body.whatsapp
@@ -2195,9 +2185,7 @@ me.put('/contact', async (c) => {
 
 me.get('/links', async (c) => {
   const userId = c.get('userId') as string
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const links = await c.env.DB.prepare(
@@ -2216,9 +2204,7 @@ me.post('/links', async (c) => {
   if (!label) return c.json({ ok: false, error: 'label required' }, 400)
   if (!url || !url.startsWith('http')) return c.json({ ok: false, error: 'valid url required' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const profileId = (profile as any).id
@@ -2255,9 +2241,7 @@ me.put('/links/reorder', async (c) => {
   if (!orderedIds && !items)
     return c.json({ ok: false, error: 'orderedIds array required' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   if (orderedIds) {
@@ -2284,9 +2268,7 @@ me.put('/links/:id', async (c) => {
   let body: any = {}
   try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const label = body.label !== undefined ? String(body.label || '').trim() : undefined
@@ -2308,9 +2290,7 @@ me.delete('/links/:id', async (c) => {
   const userId = c.get('userId') as string
   const linkId = c.req.param('id')
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   await c.env.DB.prepare(
@@ -2327,9 +2307,7 @@ me.patch('/links/:id/cta', async (c) => {
   let body: any = {}
   try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const profileId = (profile as any).id
@@ -2351,9 +2329,7 @@ me.patch('/links/:id/cta', async (c) => {
 
 me.get('/faqs', async (c) => {
   const userId = c.get('userId') as string
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const faqs = await c.env.DB.prepare(
@@ -2373,9 +2349,7 @@ me.post('/faqs', async (c) => {
   if (!question) return c.json({ ok: false, error: 'question required' }, 400)
   if (!answer) return c.json({ ok: false, error: 'answer required' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const profileId = (profile as any).id
@@ -2409,9 +2383,7 @@ me.put('/faqs/reorder', async (c) => {
   const orderedIds: string[] = Array.isArray(body.orderedIds) ? body.orderedIds : []
   if (!orderedIds.length) return c.json({ ok: false, error: 'orderedIds array required' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   await Promise.all(orderedIds.map((id, index) =>
@@ -2428,9 +2400,7 @@ me.put('/faqs/:id', async (c) => {
   let body: any = {}
   try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const question = body.question !== undefined ? String(body.question || '').trim() : undefined
@@ -2449,9 +2419,7 @@ me.delete('/faqs/:id', async (c) => {
   const userId = c.get('userId') as string
   const faqId = c.req.param('id')
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   await c.env.DB.prepare(
@@ -2464,9 +2432,7 @@ me.delete('/faqs/:id', async (c) => {
 
 me.get('/products', async (c) => {
   const userId = c.get('userId') as string
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const products = await c.env.DB.prepare(
@@ -2490,9 +2456,7 @@ me.post('/products', async (c) => {
 
   if (!title) return c.json({ ok: false, error: 'title required' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const profileId = (profile as any).id
@@ -2527,9 +2491,7 @@ me.put('/products/reorder', async (c) => {
   const orderedIds: string[] = Array.isArray(body.orderedIds) ? body.orderedIds : []
   if (!orderedIds.length) return c.json({ ok: false, error: 'orderedIds array required' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   await Promise.all(orderedIds.map((id, index) =>
@@ -2546,9 +2508,7 @@ me.put('/products/:id', async (c) => {
   let body: any = {}
   try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const title = body.title !== undefined ? String(body.title || '').trim() : undefined
@@ -2579,9 +2539,7 @@ me.delete('/products/:id', async (c) => {
   const userId = c.get('userId') as string
   const productId = c.req.param('id')
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   await c.env.DB.prepare(
@@ -2594,9 +2552,7 @@ me.delete('/products/:id', async (c) => {
 
 me.get('/videos', async (c) => {
   const userId = c.get('userId') as string
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const videos = await c.env.DB.prepare(
@@ -2615,9 +2571,7 @@ me.post('/videos', async (c) => {
   const url = String(body.url || '').trim()
   if (!url || !url.startsWith('http')) return c.json({ ok: false, error: 'valid url required' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const profileId = (profile as any).id
@@ -2650,9 +2604,7 @@ me.put('/videos/:id', async (c) => {
   let body: any = {}
   try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Invalid JSON' }, 400) }
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   const title = body.title !== undefined ? String(body.title || '').trim() : undefined
@@ -2673,9 +2625,7 @@ me.delete('/videos/:id', async (c) => {
   const userId = c.get('userId') as string
   const videoId = c.req.param('id')
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   await c.env.DB.prepare(
@@ -2697,9 +2647,7 @@ me.patch('/profile/blocks-order', async (c) => {
     : []
   if (!blocks.length) return c.json({ ok: false, error: 'blocks_order array required' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   await c.env.DB.prepare(
@@ -2725,9 +2673,7 @@ me.patch('/profile/visual', async (c) => {
   if (accent_color !== undefined && !/^#[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$/.test(accent_color))
     return c.json({ ok: false, error: 'accent_color debe ser un hex válido (#RGB o #RRGGBB)' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
   await c.env.DB.prepare(
@@ -2755,9 +2701,7 @@ me.patch('/profile/free-appearance', async (c) => {
     return c.json({ ok: false, error: 'Invalid JSON' }, 400)
   }
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id, plan_id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
 
   if (!profile) {
     return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
@@ -3076,9 +3020,7 @@ me.post('/retention/selection', async (c) => {
 me.get('/gallery', async (c) => {
   const userId = c.get('userId') as string
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
 
   if (!profile) {
     return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
@@ -3113,9 +3055,7 @@ me.put('/gallery/:id', async (c) => {
   const title = String(body.title || '').trim().slice(0, 80)
   const description = String(body.description || '').trim().slice(0, 220)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
 
   if (!profile) {
     return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)

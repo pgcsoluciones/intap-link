@@ -51,3 +51,18 @@ export async function requireIntapKind(c:any,userId:string,kind:IntapAccountKind
   const selection=await readIntapSelection(c)
   return selection?.kind===kind?selection:null
 }
+
+/** Resolve the classic editor profile, never falling back for the test operator. */
+export async function resolveClassicEditorProfile(c:any,userId:string):Promise<any|null>{
+  const user=await c.env.DB.prepare('SELECT email FROM users WHERE id=? LIMIT 1').bind(userId).first()
+  if(!user)return null
+  if(String(user.email||'').trim().toLowerCase()!=='intapcard@gmail.com'){
+    return c.env.DB.prepare('SELECT id, user_id, plan_id, slug, name, template_data, is_published FROM profiles WHERE user_id=? LIMIT 1').bind(userId).first()
+  }
+  const active=await readIntapSelection(c)
+  if(!active||!['free','paid'].includes(active.kind)||!matchesActiveIntapTab(c,active))return null
+  return c.env.DB.prepare(`SELECT id, user_id, plan_id, slug, name, template_data, is_published FROM profiles WHERE user_id=? AND id=?
+    AND ((?='free' AND lower(coalesce(plan_id,'free'))='free') OR
+         (?='paid' AND lower(coalesce(plan_id,'free'))<>'free')) LIMIT 1`)
+    .bind(userId,active.id,active.kind,active.kind).first()
+}

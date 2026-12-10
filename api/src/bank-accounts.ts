@@ -1,3 +1,4 @@
+import { resolveClassicEditorProfile } from './intap-active-account'
 import app from './preview-entry'
 import { cookieNames } from './lib/cookies'
 import { resolveFeaturePromotionAccess } from './lib/feature-promotion-access'
@@ -139,9 +140,7 @@ async function bankAccess(c: any, profileId: string, planId: string) {
 }
 
 async function ownerProfile(c: any, userId: string) {
-  return c.env.DB.prepare(
-    `SELECT id, plan_id, is_published, slug FROM profiles WHERE user_id = ? LIMIT 1`,
-  ).bind(userId).first()
+  return resolveClassicEditorProfile(c,userId)
 }
 
 function serializeOwnerAccount(row: any) {

@@ -2,7 +2,7 @@ import app from './index'
 import { sendWebPushToUser } from './pwa-push'
 import { cookieNames } from './lib/cookies'
 import { applyFreeDemoDelegation, freeDemoDelegationError } from './lib/free-demo-delegation'
-import { readIntapSelection } from './intap-active-account'
+import { readIntapSelection, resolveClassicEditorProfile } from './intap-active-account'
 import { sponsoredMultiProfileAccess } from './sponsored-multiprofile-access'
 import {
   availableAppointmentSlots,
@@ -105,7 +105,8 @@ function publicSchedule(rows:any[]){
   return Array.from(groups.entries()).sort((a,b)=>a[0]-b[0]).map(([day,hours])=>({day:DAY_LABELS[day],hours:hours.join(' · ')}))
 }
 async function ownedFreeProfile(c:any,userId:string){
-  return c.env.DB.prepare("SELECT id,user_id,slug,name,template_data FROM profiles WHERE user_id=? AND lower(COALESCE(plan_id,'free'))='free' ORDER BY created_at ASC LIMIT 1").bind(userId).first()
+  const profile=await resolveClassicEditorProfile(c,userId)
+  return profile&&String(profile.plan_id||'free').toLowerCase()==='free'?profile:null
 }
 async function publicFreeProfile(c:any,slug:string){
   const profile=await c.env.DB.prepare(`SELECT id,user_id,slug,name,template_data,plan_id,is_published
@@ -247,7 +248,9 @@ app.delete('/api/v1/me/free/appointments/blocks/:id',requireUser,async(c:any)=>{
 })
 app.post('/api/v1/me/free/appointments/requests/:id/:action',requireUser,async(c:any)=>{
   const userId=String(c.get('userId')||''),requestId=String(c.req.param('id')||''),action=String(c.req.param('action')||'')
-  const row=await c.env.DB.prepare("SELECT ar.subject_id,p.id FROM appointment_requests ar JOIN profiles p ON p.id=ar.subject_id WHERE ar.id=? AND ar.subject_type='free' AND p.user_id=? LIMIT 1").bind(requestId,userId).first()
+  const profile=await ownedFreeProfile(c,userId)
+  if(!profile)return c.json({ok:false,error:'Perfil Free no encontrado.'},404)
+  const row=await c.env.DB.prepare("SELECT ar.subject_id,p.id FROM appointment_requests ar JOIN profiles p ON p.id=ar.subject_id WHERE ar.id=? AND ar.subject_type='free' AND p.user_id=? AND p.id=? LIMIT 1").bind(requestId,userId,profile.id).first()
   if(!row)return c.json({ok:false,error:'Solicitud no encontrada.'},404)
   const subjectId=String((row as any).subject_id||'')
   try{
