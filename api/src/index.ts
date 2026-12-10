@@ -1,3 +1,5 @@
+import { resolveOwnedSponsoredProfile } from './sponsored-profile-scope'
+import { sponsoredMultiProfileAccess } from './sponsored-multiprofile-access'
 import { baseKitRecords } from './base-kit-records'
 import { registerArtifactFolderRoutes } from './artifact-folders'
 import { kitRedirectPath, isKitDestination, parseKitPublicCode, kitBaseLinks } from './kit-destinations'
@@ -3120,6 +3122,51 @@ me.put('/gallery/:id', async (c) => {
 })
 
 registerLinkReviewRoutes(app,me)
+
+// Beneficiaries manage only the existing KIT bound to the exact active profile.
+// Master inventory has separate authority; no products are generated here.
+async function sponsoredKitOwner(c:any) {
+  const userId=String(c.get('userId')||'')
+  if(!userId||c.get('freeDemoDelegated')||c.req.header('X-Kawvo-Free-Demo-Id')||c.req.header('X-KawMed-Delegate')||c.req.query('scope'))return null
+  if(await sponsoredMultiProfileAccess(c,userId)){
+    const active=await readIntapSelection(c)
+    if(active?.kind!=='sponsored'||!matchesActiveIntapTab(c,active))return null
+  }
+  const profile:any=await resolveOwnedSponsoredProfile(c,userId,'beneficiary')
+  return profile&&profile.id===c.req.param('profileId')&&profile.user_id===userId&&['draft','published'].includes(profile.status)?profile:null
+}
+const sponsoredKitAssociation=`
+  FROM intap_artifacts a JOIN artifact_base_kits bk ON bk.artifact_id=a.id
+  JOIN sponsor_artifacts sa ON sa.artifact_id=a.id
+  JOIN sponsored_profiles sp ON sp.id=sa.sponsored_profile_id AND sp.artifact_id=a.id
+  WHERE a.owner_user_id=? AND sp.user_id=? AND sp.id=? AND sa.sponsor_id=sp.sponsor_id
+    AND sa.artifact_role='beneficiary' AND sa.status='activated' AND a.status='activated'
+    AND sp.status IN ('draft','published') AND COALESCE(sp.profile_role,'beneficiary')='beneficiary'
+`
+me.get('/sponsored-profile/kit/:profileId',async(c)=>{
+  const profile=await sponsoredKitOwner(c)
+  if(!profile)return c.json({ok:false,error:'Perfil no disponible.'},404)
+  const row=await c.env.DB.prepare(`SELECT a.id,a.public_code,a.product_type,
+    (SELECT display_code FROM artifact_display_identifiers WHERE artifact_id=a.id) AS display_code,
+    (SELECT name FROM artifact_private_metadata WHERE artifact_id=a.id) AS name,
+    (SELECT location FROM artifact_private_metadata WHERE artifact_id=a.id) AS location
+    ${sponsoredKitAssociation} LIMIT 1`).bind(profile.user_id,profile.user_id,profile.id).first()
+  return c.json({ok:true,data:row?{...row,kit_links:kitBaseLinks(publicArtifactUrl(artifactWebOrigin(c),String(row.public_code)))}:null},200,{'Cache-Control':'no-store'})
+})
+me.patch('/sponsored-profile/kit/:profileId',async(c)=>{
+  const profile=await sponsoredKitOwner(c)
+  if(!profile)return c.json({ok:false,error:'Perfil no disponible.'},404)
+  const body=await c.req.json().catch(()=>null)
+  if(typeof body?.name!=='string'||typeof body?.location!=='string'||body.name.trim().length>120||body.location.trim().length>160)
+    return c.json({ok:false,error:'Metadatos inválidos.'},400)
+  const result=await c.env.DB.prepare(`INSERT INTO artifact_private_metadata(artifact_id,name,location)
+    SELECT a.id,?,? ${sponsoredKitAssociation}
+    ON CONFLICT(artifact_id) DO UPDATE SET name=excluded.name,location=excluded.location,updated_at=datetime('now')`)
+    .bind(body.name.trim(),body.location.trim(),profile.user_id,profile.user_id,profile.id).run()
+  if(!result.meta.changes)return c.json({ok:false,error:'Producto no disponible.'},404)
+  return c.json({ok:true})
+})
+
 registerSponsoredReviewRoutes(app,me)
 app.route('/api/v1/me', me)
 
