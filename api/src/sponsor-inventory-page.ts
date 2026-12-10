@@ -3,10 +3,11 @@ import { readIntapSelection, matchesActiveIntapTab } from './intap-active-accoun
 
 // G7.1: SELECT-only inventory. Commercial assignment tables are not part of this schema.
 const FROM=`FROM sponsor_artifacts sa JOIN intap_artifacts a ON a.id=sa.artifact_id
+ LEFT JOIN artifact_display_identifiers di ON di.artifact_id=a.id
  LEFT JOIN sponsored_profiles sp ON sp.id=sa.sponsored_profile_id AND sp.sponsor_id=sa.sponsor_id AND sp.artifact_id=sa.artifact_id
  LEFT JOIN users u ON u.id=COALESCE(sp.user_id,sa.beneficiary_user_id)
  LEFT JOIN sponsor_batches b ON b.id=sa.batch_id AND b.sponsor_id=sa.sponsor_id`
-const FIELDS=`sa.artifact_id,sa.created_at,a.public_code,a.product_type,sa.status,sa.artifact_role,sa.activated_at,
+const FIELDS=`sa.artifact_id,sa.created_at,a.public_code,di.display_code,a.product_type,sa.status,sa.artifact_role,sa.activated_at,
  sp.username,sp.business_name,sp.phone AS business_phone,sp.whatsapp AS business_whatsapp,u.email,sp.status AS profile_status,b.name AS batch_name,b.city,b.zone`
 const BASE="sa.sponsor_id=? AND COALESCE(sa.artifact_role,'beneficiary')<>'master'"
 type Key=[string,string]
@@ -55,7 +56,7 @@ export async function sponsorInventoryPage(c:any){
   const cursor=p.get('cursor')?decode(p.get('cursor')!,tenant,fingerprint,limit):null
   const clauses=[BASE],args:any[]=[tenant]
   if(status!=='all'){clauses.push(status==='published'?"sp.status='published'":'sa.status=?');if(status!=='published')args.push(status)}
-  if(q){const hay=sqlNormalize("COALESCE(a.public_code,'')||' '||COALESCE(a.product_type,'')||' '||COALESCE(sp.business_name,'')||' '||COALESCE(u.email,'')||' '||COALESCE(sp.username,'')||' '||COALESCE(sp.phone,'')||' '||COALESCE(sp.whatsapp,'')||' '||COALESCE(b.name,'')||' '||COALESCE(b.city,'')||' '||COALESCE(b.zone,'')")
+  if(q){const hay=sqlNormalize("COALESCE(a.public_code,'')||' '||COALESCE(di.display_code,'')||' '||COALESCE(a.product_type,'')||' '||COALESCE(sp.business_name,'')||' '||COALESCE(u.email,'')||' '||COALESCE(sp.username,'')||' '||COALESCE(sp.phone,'')||' '||COALESCE(sp.whatsapp,'')||' '||COALESCE(b.name,'')||' '||COALESCE(b.city,'')||' '||COALESCE(b.zone,'')")
    // Same bound literal token predicates for count and rows. %, _ and backslash are not wildcards.
    for(const token of q.split(' ')){clauses.push(`${hay} LIKE ? ESCAPE '\\'`);args.push('%'+token.replace(/[\\%_]/g,'\\$&')+'%')}
   }
