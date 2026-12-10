@@ -53,12 +53,14 @@ app.post('/api/v1/public/artifacts/scan/status', async (c: any) => {
 
   const artifact = await c.env.DB.prepare(
     `SELECT a.id, a.public_code, di.display_code, a.product_type, a.status, a.owner_user_id, a.profile_id,
+            ic.modality AS inventory_modality, p.template_data AS profile_template_data,
             km.destination AS kit_destination, p.slug AS profile_slug, p.user_id AS profile_user_id, p.is_active AS profile_is_active, p.is_published AS profile_is_published,
             tm.id AS team_member_id, tm.user_id AS team_member_user_id, tm.status AS team_member_status, tm.admin_role AS team_admin_role,
             tw.id AS team_id, tw.name AS team_name, tw.master_profile_id AS team_master_profile_id,
             mp.slug AS team_master_slug, mp.name AS team_master_name
        FROM intap_artifacts a
        LEFT JOIN artifact_kit_metadata km ON km.artifact_id=a.id
+       LEFT JOIN artifact_inventory_classification ic ON ic.artifact_id=a.id
        LEFT JOIN artifact_display_identifiers di ON di.artifact_id=a.id
        LEFT JOIN profiles p ON p.id = a.profile_id
        LEFT JOIN team_members tm ON tm.artifact_id = a.id
@@ -76,7 +78,9 @@ app.post('/api/v1/public/artifacts/scan/status', async (c: any) => {
   const teamMemberId = String((artifact as any).team_member_id || '')
   const teamMemberUserId = String((artifact as any).team_member_user_id || '')
   const currentUserId = teamMemberUserId ? await sessionUserId(c) : null
-  const base = { public_code: publicCode, display_code: String((artifact as any).display_code||''), product_type: productType, label: productLabel(productType) }
+  const inventoryModality = String((artifact as any).inventory_modality || 'standard')
+  const activationMode = inventoryModality === 'team' ? 'team' : inventoryModality === 'sponsor_master' ? 'sponsor_master' : 'independent'
+  const base = { public_code: publicCode, display_code: String((artifact as any).display_code||''), product_type: productType, label: productLabel(productType), activation_mode: activationMode }
 
   // Un producto Team ya vinculado nunca vuelve a mostrar activación.
   if (teamMemberId) {
@@ -121,12 +125,20 @@ app.post('/api/v1/public/artifacts/scan/status', async (c: any) => {
       const profileUserId = String((artifact as any).profile_user_id || '')
       const viewerId = await sessionUserId(c)
       const isOwner = Boolean(viewerId && (viewerId === ownerUserId || viewerId === profileUserId))
+      let profileTemplateData: any = (artifact as any).profile_template_data
+      if (typeof profileTemplateData === 'string') {
+        try { profileTemplateData = JSON.parse(profileTemplateData) } catch { profileTemplateData = {} }
+      }
+      const onboarding = profileTemplateData && typeof profileTemplateData === 'object'
+        ? (profileTemplateData as any).physical_activation_onboarding
+        : null
+      const resumeOnboarding = Boolean(isOwner && Number(onboarding?.version) === 1 && onboarding?.status === 'in_progress')
       return c.json({
         ok: true,
         state: isOwner ? 'profile_draft_owner' : 'profile_draft',
         artifact: base,
         message: isOwner ? 'Tu Perfil Digital todavía está en construcción.' : 'Este Perfil Digital todavía está en construcción.',
-        next_url: isOwner ? `${configuredAppUrl(c)}/admin/free` : null,
+        next_url: isOwner ? `${configuredAppUrl(c)}${resumeOnboarding ? '/admin/free/onboarding/quick' : '/admin/free'}` : null,
         login_url: isOwner ? null : `${configuredAppUrl(c)}/admin/login?resume_profile=1&public_code=${encodeURIComponent(publicCode)}`,
       })
     }

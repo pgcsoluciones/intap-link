@@ -211,7 +211,7 @@ export default function ScanActivationEntry() {
     )
 
     if (!hasActivity) {
-      navigate('/admin/free/onboarding/intro', { replace: true })
+      navigate('/admin/free/onboarding/quick', { replace: true })
       return
     }
 

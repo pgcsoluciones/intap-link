@@ -15,7 +15,7 @@ function appOrigin() {
 }
 
 type ProductState = 'loading' | 'pending_activation' | 'profile_draft' | 'profile_draft_owner' | 'team_unassigned' | 'team_pending' | 'team_unavailable' | 'blocked' | 'unavailable' | 'not_ready' | 'later' | 'error'
-type ArtifactInfo = { public_code?: string; display_code?: string; product_type?: string; label?: string }
+type ArtifactInfo = { public_code?: string; display_code?: string; product_type?: string; label?: string; activation_mode?: 'independent' | 'team' | 'sponsor_master' }
 
 export default function ArtifactLinkResolver() {
   const { publicCode = '' } = useParams()
@@ -115,9 +115,16 @@ export default function ArtifactLinkResolver() {
             <p style={{ margin: 0, lineHeight: 1.6, color: '#64748b' }}>Encontramos tu {artifact?.label || 'producto Kawvo'}.</p>
             {artifact?.display_code && <p style={{ margin: '8px 0 0', color: '#334155', fontSize: 14, fontWeight: 700 }}>Estás configurando el dispositivo <strong>{artifact.display_code}</strong></p>}
 
+            {artifact?.activation_mode === 'team' && !teamOpen && !independentConfirm && <p style={{ margin: '16px 0 0', padding: 12, borderRadius: 14, background: '#eff6ff', color: '#1e3a8a', fontSize: 13, lineHeight: 1.5 }}>Este KIT está clasificado para un Team. Para vincularlo, necesitarás un código válido del administrador. La clasificación del inventario no concede permisos ni cambia tu plan.</p>}
+
             {!teamOpen && !independentConfirm && <div style={{ marginTop: 22 }}>
-              <button type="button" onClick={() => setIndependentConfirm(true)} style={primaryButton}>Activación independiente</button>
-              <button type="button" onClick={() => { setTeamOpen(true); setTeamError(''); setTeamResult(null) }} style={secondaryButton}>Vincular a un Team</button>
+              {artifact?.activation_mode === 'team' ? <>
+                <button type="button" onClick={() => { setTeamOpen(true); setTeamError(''); setTeamResult(null) }} style={primaryButton}>Vincular a un Team</button>
+                <button type="button" onClick={() => setIndependentConfirm(true)} style={secondaryButton}>Activación independiente</button>
+              </> : <>
+                <button type="button" onClick={() => setIndependentConfirm(true)} style={primaryButton}>Activación independiente</button>
+                <button type="button" onClick={() => { setTeamOpen(true); setTeamError(''); setTeamResult(null) }} style={secondaryButton}>Vincular a un Team</button>
+              </>}
               <button type="button" onClick={() => setState('later')} style={secondaryButton}>Activar luego</button>
             </div>}
 

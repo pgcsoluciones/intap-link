@@ -290,8 +290,9 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
     statements.push(
       c.env.DB.prepare(
         `INSERT INTO profiles
-          (id, user_id, slug, plan_id, theme_id, layout_id, is_published)
-         SELECT ?, ?, ?, 'free', 'default', 'esencial', 0
+          (id, user_id, slug, plan_id, theme_id, layout_id, is_published, template_data)
+         SELECT ?, ?, ?, 'free', 'default', 'esencial', 0,
+                '{"physical_activation_onboarding":{"version":1,"step":1,"status":"in_progress"}}'
           WHERE NOT EXISTS (SELECT 1 FROM profiles WHERE user_id = ?)`,
       ).bind(profileId, userId, temporarySlug, userId),
     )
