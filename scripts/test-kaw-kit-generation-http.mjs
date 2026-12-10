@@ -548,7 +548,8 @@ assert.equal(generatedFolderInventory.body.data.total,2)
 db.exec(`
  CREATE TABLE sponsor_tenants(id TEXT PRIMARY KEY,is_active INTEGER);
  CREATE TABLE sponsor_batches(id TEXT PRIMARY KEY,sponsor_id TEXT,name TEXT,quantity INTEGER,city TEXT,zone TEXT,notes TEXT);
- CREATE TABLE sponsor_artifacts(sponsor_id TEXT,artifact_id TEXT UNIQUE,batch_id TEXT,status TEXT,artifact_role TEXT);
+ CREATE TABLE sponsor_artifacts(sponsor_id TEXT,artifact_id TEXT UNIQUE,batch_id TEXT,status TEXT,artifact_role TEXT,sponsored_profile_id TEXT);
+ CREATE TABLE sponsored_profiles(id TEXT PRIMARY KEY,artifact_id TEXT,sponsor_id TEXT,user_id TEXT,status TEXT,username TEXT);
  CREATE TABLE admin_audit_log(id TEXT PRIMARY KEY,admin_user_id TEXT,action TEXT,target_type TEXT,target_id TEXT,after_json TEXT,created_at TEXT);
  INSERT INTO sponsor_tenants VALUES ('s1',1),('s2',1);
 `)
@@ -575,5 +576,21 @@ assert.equal((await request(inventory+'/'+artifactId)).body.data.activation_code
 check(await post('/superadmin/sponsors/s2/assign-artifacts',{public_codes:sponsorCodes,stock_only:true}),409,'No reasignar un KIT vinculado')
 assert.equal(count('sponsor_batches'),1)
 check(await post(route,{...sponsorPayload,modality:'standard'}),409,'No reutilizar recibo para otra modalidad')
+const sponsoredResolve=destination=>request('/public/artifacts/'+destination+'-'+sponsorCodes[0]+'/resolve',{},null)
+check(await sponsoredResolve('bk'),410,'El enlace complementario no inicia activación')
+db.prepare("UPDATE intap_artifacts SET status='activated', owner_user_id='owner' WHERE id=?").run(artifactId)
+db.prepare("UPDATE sponsor_artifacts SET status='activated', sponsored_profile_id='sponsored-profile' WHERE artifact_id=?").run(artifactId)
+db.prepare("INSERT INTO sponsored_profiles VALUES ('sponsored-profile',?,'s1','owner','draft','negocio-patrocinado')").run(artifactId)
+check(await sponsoredResolve('bk'),409,'No resolver el perfil patrocinado en borrador')
+db.exec("UPDATE sponsored_profiles SET status='published' WHERE id='sponsored-profile'")
+const sponsoredBanks=await sponsoredResolve('bk')
+check(sponsoredBanks,200,'Resolver bancos en perfil patrocinado publicado')
+assert.equal(sponsoredBanks.body.data.redirect_path,'/p/negocio-patrocinado?share=bancos#bancos')
+const sponsoredReviews=await sponsoredResolve('rs')
+check(sponsoredReviews,200,'Resolver reseñas en perfil patrocinado publicado')
+assert.equal(sponsoredReviews.body.data.redirect_path,'/p/negocio-patrocinado?src=reviews-qr#resenas')
+db.exec("UPDATE sponsored_profiles SET sponsor_id='s2' WHERE id='sponsored-profile'")
+check(await sponsoredResolve('rs'),409,'Rechazar una asociación entre patrocinadores')
+
 console.log('PASS: GENERACION HTTP KIT COMPLETA')
 db.close()

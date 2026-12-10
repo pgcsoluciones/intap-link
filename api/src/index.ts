@@ -975,6 +975,28 @@ app.get('/api/v1/public/artifacts/:publicCode/resolve', async (c) => {
   if (!['activated'].includes(String(artifact.status))) {
     return c.json({ ok: false, error: 'Artefacto no disponible.' }, 410)
   }
+  if (parsed.destination && !artifact.profile_id) {
+    const sponsored = await c.env.DB.prepare(`
+      SELECT sp.id, sp.username FROM intap_artifacts a
+      JOIN sponsor_artifacts sa ON sa.artifact_id=a.id
+      JOIN sponsored_profiles sp ON sp.id=sa.sponsored_profile_id
+        AND sp.artifact_id=a.id AND sp.sponsor_id=sa.sponsor_id AND sp.user_id=a.owner_user_id
+      WHERE a.public_code=? AND a.status='activated'
+        AND sa.status='activated' AND sa.artifact_role='beneficiary'
+        AND sp.status='published' AND sp.username IS NOT NULL AND sp.username<>''
+      LIMIT 1
+    `).bind(publicCode).first<{id:string;username:string}>()
+    if (sponsored) {
+      return c.json({
+        ok: true,
+        data: {
+          public_code: publicCode,
+          profile_id: sponsored.id,
+          redirect_path: '/p' + kitRedirectPath(sponsored.username, parsed.destination),
+        },
+      }, 200, { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' })
+    }
+  }
   if (!artifact.profile_id || !artifact.slug) {
     return c.json({ ok: false, error: 'Este producto todavía no tiene un perfil vinculado.', reason: 'PROFILE_NOT_LINKED' }, 409)
   }

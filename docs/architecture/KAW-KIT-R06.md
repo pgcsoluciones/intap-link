@@ -27,3 +27,5 @@ La asignación por códigos a patrocinadores valida el conjunto completo en D1. 
 ## Generación y selección de inventario patrocinado
 
 Productos permite generar KIT en la serie patrocinada P, con credencial deshabilitada hasta que se asignen. En Super Admin → Patrocinadores, el selector lista los KIT base P sin titular, perfil ni patrocinador, con filtros por código y carpeta, paginación y selección entre páginas. La API valida el conjunto dentro de la transacción y habilita la credencial interna únicamente para los productos asignados. El flujo de vinculación manual existente sigue disponible. La modalidad estándar conserva los recibos anteriores. Los perfiles y los destinos específicos de cada modalidad siguen su propio flujo de QA.
+
+Los enlaces BK y RS de un KIT patrocinado resuelven al perfil publicado del beneficiario asociado al dispositivo. La resolución comprueba que coincidan el titular, el dispositivo y el patrocinador. El enlace principal conserva el flujo de escaneo y activación patrocinada.
