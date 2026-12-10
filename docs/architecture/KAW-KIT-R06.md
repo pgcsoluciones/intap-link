@@ -23,3 +23,7 @@ La migración aditiva `0157_artifact_folders.sql` registra las carpetas y sus mi
 Al generar un lote se puede escoger una carpeta. La clasificación se guarda en la misma transacción que el inventario y forma parte del recibo idempotente.
 
 La asignación por códigos a patrocinadores valida el conjunto completo en D1. El lote comercial, las asociaciones y el evento administrativo se guardan juntos. Una selección incompatible se rechaza completa. El selector de stock por modalidad se integra en un cambio posterior.
+
+## Generación y selección de inventario patrocinado
+
+Productos permite generar KIT en la serie patrocinada P, con credencial deshabilitada hasta que se asignen. En Super Admin → Patrocinadores, el selector lista los KIT base P sin titular, perfil ni patrocinador, con filtros por código y carpeta, paginación y selección entre páginas. La API valida el conjunto dentro de la transacción y habilita la credencial interna únicamente para los productos asignados. El flujo de vinculación manual existente sigue disponible. La modalidad estándar conserva los recibos anteriores. Los perfiles y los destinos específicos de cada modalidad siguen su propio flujo de QA.

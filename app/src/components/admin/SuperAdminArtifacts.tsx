@@ -138,6 +138,7 @@ export default function SuperAdminArtifacts() {
   const [folders, setFolders] = useState<InventoryFolder[]>([])
   const [folder, setFolder] = useState('')
   const [folderName, setFolderName] = useState('')
+  const [generationMode, setGenerationMode] = useState('standard')
   const [generationFolder, setGenerationFolder] = useState('')
   const [moveFolder, setMoveFolder] = useState('')
   const [picked, setPicked] = useState<string[]>([])
@@ -313,6 +314,7 @@ export default function SuperAdminArtifacts() {
           quantity,
           product_type:productType,
           expires_at:expiresAt || null,
+          modality:generationMode,
           folder_id:generationFolder || null
         }
         sessionStorage.setItem(storageKey,JSON.stringify(payload))
@@ -589,6 +591,13 @@ export default function SuperAdminArtifacts() {
               {PRODUCT_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
             </select>
 
+            <label className="mt-5 block text-xs font-black text-slate-600">
+              Modalidad del lote
+              <select value={generationMode} onChange={event => setGenerationMode(event.target.value)} className="mt-2 block w-full min-w-0 rounded-xl border p-2">
+                <option value="standard">Kawlink estándar</option>
+                <option value="sponsored">Inventario patrocinado</option>
+              </select>
+            </label>
             <label className="mt-5 block text-xs font-black text-slate-600">
               Carpeta del lote
               <select value={generationFolder} onChange={event => setGenerationFolder(event.target.value)} className="mt-2 block w-full min-w-0 rounded-xl border p-2">

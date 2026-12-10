@@ -545,5 +545,35 @@ assert.deepEqual(folderReplay.body.data,generatedInFolder.body.data)
 check(await request(route,write('POST',{...folderPayload,folder_id:null})),409,'La carpeta integra el recibo')
 const generatedFolderInventory=await request(inventory+'?folder='+manufacturingFolderId)
 assert.equal(generatedFolderInventory.body.data.total,2)
+db.exec(`
+ CREATE TABLE sponsor_tenants(id TEXT PRIMARY KEY,is_active INTEGER);
+ CREATE TABLE sponsor_batches(id TEXT PRIMARY KEY,sponsor_id TEXT,name TEXT,quantity INTEGER,city TEXT,zone TEXT,notes TEXT);
+ CREATE TABLE sponsor_artifacts(sponsor_id TEXT,artifact_id TEXT UNIQUE,batch_id TEXT,status TEXT,artifact_role TEXT);
+ CREATE TABLE admin_audit_log(id TEXT PRIMARY KEY,admin_user_id TEXT,action TEXT,target_type TEXT,target_id TEXT,after_json TEXT,created_at TEXT);
+ INSERT INTO sponsor_tenants VALUES ('s1',1),('s2',1);
+`)
+const sponsorPayload={request_id:'sponsored-generation-0001',quantity:2,product_type:'qr',modality:'sponsored'}
+const sponsorStock=await post(route,sponsorPayload)
+check(sponsorStock,201,'Generar inventario patrocinado')
+const sponsorCodes=sponsorStock.body.data.map(item=>item.public_code)
+assert(sponsorStock.body.data.every(item=>item.display_code.startsWith('P')&&item.kit_links.banks&&item.kit_links.reviews))
+const sponsorInventory=await request(inventory+'?sponsored_stock=1')
+check(sponsorInventory,200,'Listar solo inventario patrocinado disponible')
+assert.equal(sponsorInventory.body.data.total,2)
+assert(sponsorInventory.body.data.items.every(item=>item.activation_code_status==='revoked'))
+const artifactId=sponsorStock.body.data[0].id
+check(await post(inventory+'/'+artifactId+'/activation-code/rotate',{}),409,'No activar stock antes de asignar')
+const assignStock='/superadmin/sponsors/s1/assign-artifacts'
+check(await post(assignStock,{public_codes:[...sponsorCodes,'MISSING00'],stock_only:true}),409,'Rechazar selección parcial')
+assert.equal(count('sponsor_artifacts'),0)
+check(await post(assignStock,{public_codes:sponsorCodes,stock_only:true}),200,'Asignar KIT ya generados')
+assert.equal(count('sponsor_artifacts'),2)
+assert.equal(count('sponsor_batches'),1)
+assert.equal(count('admin_audit_log'),1)
+assert.equal((await request(inventory+'?sponsored_stock=1')).body.data.total,0)
+assert.equal((await request(inventory+'/'+artifactId)).body.data.activation_code_status,'active')
+check(await post('/superadmin/sponsors/s2/assign-artifacts',{public_codes:sponsorCodes,stock_only:true}),409,'No reasignar un KIT vinculado')
+assert.equal(count('sponsor_batches'),1)
+check(await post(route,{...sponsorPayload,modality:'standard'}),409,'No reutilizar recibo para otra modalidad')
 console.log('PASS: GENERACION HTTP KIT COMPLETA')
 db.close()

@@ -16,11 +16,13 @@ app.post('/api/v1/superadmin/sponsors/:id/assign-artifacts',requireSuperAdmin('s
   const batchId = crypto.randomUUID()
   const batchName = clean(body.batch_name,100) || `Lote ${new Date().toISOString().slice(0,10)}`
   const db: D1Database = c.env.DB
+  const stockOnly = body.stock_only === true
   const eligible = `
     FROM intap_artifacts a
     JOIN json_each(?) codes ON codes.value=a.public_code
     WHERE a.status IN ('available','unassigned') AND a.owner_user_id IS NULL
       AND a.profile_id IS NULL
+      ${stockOnly ? "AND EXISTS (SELECT 1 FROM artifact_display_identifiers di JOIN artifact_base_kits bk ON bk.artifact_id=di.artifact_id WHERE di.artifact_id=a.id AND di.product_line='P')" : ''}
       AND NOT EXISTS (SELECT 1 FROM sponsor_artifacts sa WHERE sa.artifact_id=a.id)
   `
   const [batch] = await db.batch([
@@ -33,6 +35,15 @@ app.post('/api/v1/superadmin/sponsors/:id/assign-artifacts',requireSuperAdmin('s
       SELECT ?,a.id,?,'available','beneficiary' ${eligible}
         AND EXISTS (SELECT 1 FROM sponsor_batches WHERE id=? AND sponsor_id=?)`)
       .bind(sponsorId,batchId,selection,batchId,sponsorId),
+    db.prepare(`UPDATE artifact_activation_codes SET status='active'
+      WHERE status='revoked'
+        AND id IN (
+          SELECT (SELECT ac.id FROM artifact_activation_codes ac WHERE ac.artifact_id=sa.artifact_id
+            ORDER BY ac.created_at DESC,ac.id DESC LIMIT 1)
+          FROM sponsor_artifacts sa JOIN artifact_display_identifiers di ON di.artifact_id=sa.artifact_id
+          JOIN artifact_base_kits bk ON bk.artifact_id=sa.artifact_id
+          WHERE sa.batch_id=? AND sa.sponsor_id=? AND di.product_line='P'
+        )`).bind(batchId,sponsorId),
     db.prepare(`INSERT INTO admin_audit_log
       (id,admin_user_id,action,target_type,target_id,after_json,created_at)
       SELECT ?,?,'sponsor_artifacts_assigned','sponsor_batch',id,?,datetime('now')
@@ -55,6 +66,11 @@ app.post('/api/v1/superadmin/sponsors/:id/master-artifact',requireSuperAdmin('su
   const artifactId=String((artifact as any).id)
   if((artifact as any).owner_user_id)return c.json({ok:false,error:'Ese producto ya fue reclamado por un usuario.'},409)
   if(!['available','unassigned'].includes(String((artifact as any).status||'')))return c.json({ok:false,error:'Ese producto no está disponible para asignarse como Master.'},409)
+  const reserved = await c.env.DB.prepare(`
+    SELECT 1 FROM artifact_display_identifiers di JOIN artifact_base_kits bk ON bk.artifact_id=di.artifact_id
+    WHERE di.artifact_id=? AND di.product_line='P'
+  `).bind(artifactId).first()
+  if (reserved) return c.json({ok:false,error:'Este KIT está reservado para beneficiarios patrocinados.'},409)
   const existing=await c.env.DB.prepare(`SELECT sponsor_id,artifact_role FROM sponsor_artifacts WHERE artifact_id=? LIMIT 1`).bind(artifactId).first()
   if(existing&&!(String((existing as any).sponsor_id)===sponsorId&&String((existing as any).artifact_role)==='master'))return c.json({ok:false,error:'Ese producto ya pertenece a otro lote o patrocinador.'},409)
   const currentMaster=clean((sponsor as any).master_artifact_id,100)

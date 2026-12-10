@@ -813,6 +813,11 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
   catch { return c.json({ok:false,error:'JSON inválido.'},400) }
 
   const productType = String(body?.product_type || 'other').trim().toLowerCase()
+  const modality = body?.modality ?? 'standard'
+  if (modality !== 'standard' && modality !== 'sponsored') {
+    return c.json({ ok: false, error: 'Modalidad inválida.' }, 400)
+  }
+  const line = modality === 'sponsored' ? 'P' : 'L'
   const quantity = body?.quantity ?? 1
   const folderId = body?.folder_id ?? null
   if (folderId !== null && (typeof folderId !== 'string' || !folderId.trim() || folderId.length > 128)) {
@@ -835,7 +840,7 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
   }
 
   const fingerprint = JSON.stringify([
-    'base-kit-v1',productType,quantity,expiresAt,...(folderId ? [folderId] : [])
+    'base-kit-v1',productType,quantity,expiresAt,...(folderId ? [folderId] : []),...(line === 'P' ? [{ modality }] : [])
   ])
 
   const response = (products:any[],status:200|201) =>
@@ -858,8 +863,8 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
 
   for(let attempt=0;attempt<3;attempt++){
     const last = await c.env.DB.prepare(
-      "SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line='L'"
-    ).first()
+      "SELECT COALESCE(MAX(sequence_number),0) AS last FROM artifact_display_identifiers WHERE product_line=?"
+    ).bind(line).first()
 
     const first = Number(last?.last || 0)+1
 
@@ -874,7 +879,7 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
       const publicCode=generateHumanCode(10)
       const activationHash=await hashActivationCode(generateHumanCode(20))
       const seq=first+i
-      const displayCode=physicalArtifactCode('L',seq)
+      const displayCode=physicalArtifactCode(line,seq)
       const publicUrl=publicArtifactUrl(artifactWebOrigin(c),publicCode)
 
       statements.push(
@@ -883,12 +888,12 @@ app.post('/api/v1/admin/artifacts', requireAdmin, async (c) => {
         ).bind(id,publicCode,productType),
 
         c.env.DB.prepare(
-          "INSERT INTO artifact_display_identifiers(artifact_id,display_code,product_line,sequence_number) VALUES (?,?,'L',?)"
-        ).bind(id,displayCode,seq),
+          "INSERT INTO artifact_display_identifiers(artifact_id,display_code,product_line,sequence_number) VALUES (?,?,?,?)"
+        ).bind(id,displayCode,line,seq),
 
         c.env.DB.prepare(
-          "INSERT INTO artifact_activation_codes(id,artifact_id,activation_code_hash,status,expires_at,created_at) VALUES (?,?,?,'active',?,datetime('now'))"
-        ).bind(crypto.randomUUID(),id,activationHash,expiresAt),
+          "INSERT INTO artifact_activation_codes(id,artifact_id,activation_code_hash,status,expires_at,created_at) VALUES (?,?,?,?,?,datetime('now'))"
+        ).bind(crypto.randomUUID(),id,activationHash,line === 'P' ? 'revoked' : 'active',expiresAt),
 
         c.env.DB.prepare(
           'INSERT INTO artifact_base_kits(artifact_id) VALUES (?)'
@@ -1097,6 +1102,11 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
   if (destination) {
     conditions.push("(COALESCE(km.destination, 'profile') = ? OR bk.artifact_id IS NOT NULL)")
     bindings.push(destination)
+  }
+  if (c.req.query('sponsored_stock') === '1') {
+    conditions.push(`di.product_line='P' AND bk.artifact_id IS NOT NULL
+      AND a.status IN ('available','unassigned') AND a.owner_user_id IS NULL AND a.profile_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM sponsor_artifacts WHERE artifact_id=a.id)`)
   }
   const folder = c.req.query('folder')
   if (folder === 'unfiled') {
@@ -1347,6 +1357,17 @@ app.post('/api/v1/superadmin/artifacts/:id/activation-code/rotate', requireSuper
   if (!artifact) return c.json({ ok: false, error: 'Producto no encontrado.' }, 404)
   if ((artifact as any).owner_user_id || !['available', 'unassigned'].includes(String((artifact as any).status))) {
     return c.json({ ok: false, error: 'No se puede emitir otro código después de que el producto fue reclamado.' }, 409)
+  }
+
+  const reserved = await c.env.DB.prepare(`
+    SELECT 1 FROM artifact_display_identifiers di
+    JOIN artifact_base_kits bk ON bk.artifact_id=di.artifact_id
+    WHERE di.artifact_id=? AND di.product_line='P'
+  `).bind(id).first()
+  if (reserved && !await c.env.DB.prepare(
+    'SELECT 1 FROM sponsor_artifacts WHERE artifact_id=?'
+  ).bind(id).first()) {
+    return c.json({ ok: false, error: 'Asigna el KIT a un patrocinador antes de rotar su activación.' }, 409)
   }
 
   const expiresAt = body?.expires_at == null || body.expires_at === '' ? null : String(body.expires_at).trim()
