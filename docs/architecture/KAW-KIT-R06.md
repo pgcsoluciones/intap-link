@@ -21,3 +21,5 @@ Contrato inicial registrado; implementación, pruebas y QA pendientes. Trabajar 
 La migración aditiva `0157_artifact_folders.sql` registra las carpetas y sus miembros. La asignación de carpeta se guarda por producto físico y conserva su lote de fabricación. El listado admite el filtro `folder` y la opción Sin clasificar. Super Admin puede crear, renombrar, eliminar y mover una selección explícita de hasta 500 dispositivos. Eliminar una carpeta libera sus asociaciones y conserva los productos.
 
 Al generar un lote se puede escoger una carpeta. La clasificación se guarda en la misma transacción que el inventario y forma parte del recibo idempotente.
+
+La asignación por códigos a patrocinadores valida el conjunto completo en D1. El lote comercial, las asociaciones y el evento administrativo se guardan juntos. Una selección incompatible se rechaza completa. El selector de stock por modalidad se integra en un cambio posterior.
