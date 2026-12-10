@@ -13,10 +13,11 @@ export default function SponsorKitStock({ sponsorId, sponsorName, onAssigned }: 
 }) {
   const [folders, setFolders] = useState<Folder[]>([])
   const [folder, setFolder] = useState('')
+  const [manufacturingCode, setManufacturingCode] = useState('')
   const [query, setQuery] = useState('')
   const [product, setProduct] = useState('')
   const [size, setSize] = useState(pageSizes[0])
-  const [filter, setFilter] = useState({ query: '', folder: '', product: '' })
+  const [filter, setFilter] = useState({ query: '', folder: '', product: '', manufacturingCode: '' })
   const [selected, setSelected] = useState<string[]>([])
   const [items, setItems] = useState<StockItem[]>([])
   const [total, setTotal] = useState(0)
@@ -39,7 +40,7 @@ export default function SponsorKitStock({ sponsorId, sponsorName, onAssigned }: 
     let live = true
     setLoading(true)
     const params = new URLSearchParams({
-      sponsored_stock: '1', limit: String(size), offset: String(page * size), q: filter.query, folder: filter.folder, product_type: filter.product
+      sponsored_stock: '1', limit: String(size), offset: String(page * size), q: filter.query, folder: filter.folder, product_type: filter.product, manufacturing_code: filter.manufacturingCode
     })
     apiGet<{ ok: boolean; data?: { items: StockItem[]; total: number }; error?: string }>('/superadmin/artifacts?' + params)
       .then(result => {
@@ -89,9 +90,10 @@ export default function SponsorKitStock({ sponsorId, sponsorName, onAssigned }: 
       event.preventDefault()
       setPage(0)
       setError('')
-      setFilter({query: query.trim(), folder, product})
+      setFilter({query: query.trim(), folder, product, manufacturingCode: manufacturingCode.trim()})
     }}>
       <input aria-label="Código físico o público" value={query} onChange={event => setQuery(event.target.value)} placeholder="Código físico o público" className="min-w-0 max-w-full rounded-xl border p-2" />
+      <input aria-label="Código de un dispositivo del lote de fabricación" value={manufacturingCode} onChange={event => setManufacturingCode(event.target.value)} placeholder="Código de un dispositivo del lote" className="min-w-0 max-w-full rounded-xl border p-2" />
       <select aria-label="Carpeta" value={folder} onChange={event => setFolder(event.target.value)} className="min-w-0 max-w-full rounded-xl border p-2">
         <option value="">Todas las carpetas</option>
         <option value="unfiled">Sin clasificar</option>

@@ -1094,6 +1094,20 @@ const SUPERADMIN_ARTIFACT_SELECT = `
 
 registerArtifactFolderRoutes(app)
 
+function artifactBatchReceipt(db: D1Database, id: string, manufacturingOnly = false) {
+  return db.prepare(`
+    SELECT r.response_json
+    FROM artifact_kit_requests r
+    WHERE (? = 0 OR json_extract(r.fingerprint, '$[0]') = 'base-kit-v1')
+      AND instr(r.response_json, json_quote(?)) > 0
+      AND EXISTS (
+        SELECT 1 FROM json_each(r.response_json) member
+        WHERE json_extract(member.value, '$.id') = ?
+      )
+    LIMIT 1
+  `).bind(manufacturingOnly ? 1 : 0, id, id).first<{ response_json: string }>()
+}
+
 app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) => {
   const rawLimit = Number(c.req.query('limit') || '100')
   const rawOffset = Number(c.req.query('offset') || '0')
@@ -1137,6 +1151,20 @@ app.get('/api/v1/superadmin/artifacts', requireSuperAdmin('viewer'), async (c) =
     if (folder.length > 128) return c.json({ ok: false, error: 'Carpeta inválida.' }, 400)
     conditions.push('EXISTS (SELECT 1 FROM artifact_folder_members WHERE artifact_id=a.id AND folder_id=?)')
     bindings.push(folder)
+  }
+  const batchCode = String(c.req.query('manufacturing_code') || '').trim().toUpperCase()
+  if (batchCode) {
+    if (!isPublicCodeShape(batchCode) && !/^[A-Z0-9]{4}$/.test(batchCode)) {
+      return c.json({ ok: false, error: 'Ingresa un código físico o público del lote.' }, 400)
+    }
+    const member = await c.env.DB.prepare(`
+      SELECT a.id FROM intap_artifacts a
+      LEFT JOIN artifact_display_identifiers di ON di.artifact_id=a.id
+      WHERE a.public_code=? OR di.display_code=? LIMIT 1
+    `).bind(batchCode,batchCode).first<{id:string}>()
+    const receipt = member && await artifactBatchReceipt(c.env.DB, member.id, true)
+    conditions.push("a.id IN (SELECT json_extract(value, '$.id') FROM json_each(?))")
+    bindings.push(receipt?.response_json ?? '[]')
   }
   const parsed = parseKitPublicCode(q)
   if (parsed?.destination) {
@@ -1184,16 +1212,7 @@ app.get('/api/v1/superadmin/artifacts/:id', requireSuperAdmin('viewer'), async (
 app.get('/api/v1/superadmin/artifacts/:id/batch', requireSuperAdmin('viewer'), async (c) => {
   const id = c.req.param('id')
   // Recover membership from the same receipt committed atomically with the artifacts.
-  const receipt = await c.env.DB.prepare(`
-    SELECT r.response_json
-    FROM artifact_kit_requests r
-    WHERE instr(r.response_json, json_quote(?)) > 0
-      AND EXISTS (
-        SELECT 1 FROM json_each(r.response_json) member
-        WHERE json_extract(member.value, '$.id') = ?
-      )
-    LIMIT 1
-  `).bind(id, id).first<{ response_json: string }>()
+  const receipt = await artifactBatchReceipt(c.env.DB, id)
   if (!receipt) return c.json({ ok: false, error: 'Este producto no tiene un lote registrado.' }, 404)
 
   const rows = await c.env.DB.prepare(SUPERADMIN_ARTIFACT_SELECT + `

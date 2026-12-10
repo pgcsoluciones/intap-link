@@ -137,13 +137,14 @@ export default function SuperAdminArtifacts() {
   const [pageSize, setPageSize] = useState(PAGE_SIZES[0])
   const [folders, setFolders] = useState<InventoryFolder[]>([])
   const [folder, setFolder] = useState('')
+  const [manufacturingCode, setManufacturingCode] = useState('')
   const [folderName, setFolderName] = useState('')
   const [generationMode, setGenerationMode] = useState('standard')
   const [generationFolder, setGenerationFolder] = useState('')
   const [moveFolder, setMoveFolder] = useState('')
   const [picked, setPicked] = useState<string[]>([])
   const [folderBusy, setFolderBusy] = useState(false)
-  const appliedFilters = useRef({query:'',status:'',product:'',destination:'',folder:'',pageSize:PAGE_SIZES[0]})
+  const appliedFilters = useRef({query:'',status:'',product:'',destination:'',folder:'',manufacturingCode:'',pageSize:PAGE_SIZES[0]})
   const [selected, setSelected] = useState<ArtifactItem | null>(null)
   const detailDialog = useRef<HTMLDialogElement>(null)
   const detailRequest = useRef(0)
@@ -192,6 +193,7 @@ export default function SuperAdminArtifacts() {
       if (filters.query.trim()) params.set('q', filters.query.trim())
       if (filters.status) params.set('status', filters.status)
       if (filters.product) params.set('product_type', filters.product)
+      if (filters.manufacturingCode) params.set('manufacturing_code', filters.manufacturingCode)
       if (filters.folder) params.set('folder', filters.folder)
       if (filters.destination) params.set('destination', filters.destination)
       const [artifactsJson, subscribersJson]: any[] = await Promise.all([
@@ -231,7 +233,7 @@ export default function SuperAdminArtifacts() {
   }
 
   const searchInventory = (product = productFilter, size = appliedFilters.current.pageSize) => {
-    const filters = {query,status:statusFilter,product,destination:destinationFilter,folder,pageSize:size}
+    const filters = {query,status:statusFilter,product,destination:destinationFilter,folder,manufacturingCode,pageSize:size}
     appliedFilters.current = filters
     void loadInventory(1, filters)
   }
@@ -707,6 +709,7 @@ export default function SuperAdminArtifacts() {
               <select aria-label="Códigos por página" value={pageSize} onChange={event => searchInventory(productFilter, Number(event.target.value))} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold">
                 {PAGE_SIZES.map(size => <option key={size} value={size}>{size} por página</option>)}
               </select>
+              <input aria-label="Código de un dispositivo del lote de fabricación" value={manufacturingCode} onChange={event => setManufacturingCode(event.target.value)} placeholder="Código de un dispositivo del lote" className="rounded-xl border px-4 py-2.5 text-sm" />
               <button onClick={() => searchInventory()} className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-black text-white">Buscar</button>
             </div>
           </div>

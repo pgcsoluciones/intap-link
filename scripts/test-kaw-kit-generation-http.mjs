@@ -560,6 +560,18 @@ const sponsorCodes=sponsorStock.body.data.map(item=>item.public_code)
 assert(sponsorStock.body.data.every(item=>item.display_code.startsWith('P')&&item.kit_links.banks&&item.kit_links.reviews))
 const sponsorInventory=await request(inventory+'?sponsored_stock=1')
 check(sponsorInventory,200,'Listar solo inventario patrocinado disponible')
+for (const code of [sponsorCodes[0], sponsorStock.body.data[1].display_code]) {
+ const manufacturing=await request(inventory+'?sponsored_stock=1&manufacturing_code='+encodeURIComponent(code.toLowerCase())+'&limit=1&offset=1')
+ check(manufacturing,200,'Filtrar lote por código físico o público de un integrante')
+ assert.equal(manufacturing.body.data.total,2)
+ assert.equal(manufacturing.body.data.items.length,1)
+ assert(sponsorCodes.includes(manufacturing.body.data.items[0].public_code))
+}
+const missingManufacturing=await request(inventory+'?manufacturing_code=ZZZZ')
+check(missingManufacturing,200,'Un código inexistente devuelve un listado vacío')
+assert.equal(missingManufacturing.body.data.total,0)
+check(await request(inventory+'?manufacturing_code=invalid%20code'),400,'Validar código de fabricación')
+
 assert.equal(sponsorInventory.body.data.total,2)
 assert(sponsorInventory.body.data.items.every(item=>item.activation_code_status==='revoked'))
 const artifactId=sponsorStock.body.data[0].id
