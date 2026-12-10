@@ -1,4 +1,3 @@
-import { medicalBaseKitRecords } from './base-kit-records'
 import app from './index'
 import { requireSuperAdmin } from './lib/admin-auth'
 import { cookieNames } from './lib/cookies'
@@ -266,15 +265,6 @@ app.post('/api/v1/superadmin/kawmed/batches',requireSuperAdmin('super_admin'),as
   if(folderId!==null&&(typeof folderId!=='string'||folderId.length>128))return c.json({ok:false,error:'Carpeta inválida.'},400)
   if(folderId&&!await c.env.DB.prepare('SELECT id FROM artifact_folders WHERE id=?').bind(folderId).first())return c.json({ok:false,error:'Carpeta no encontrada.'},404)
   const id=crypto.randomUUID(),name=clean(body.name,120)||('Lote MED '+new Date().toISOString().slice(0,10)),adminId=String(c.get('adminUserId')||'')
-  const requestKey=String(c.req.header('Idempotency-Key')||'').trim()
-  if(requestKey.length>128)return c.json({ok:false,error:'Clave de solicitud inválida.'},422)
-  const requestPayload=JSON.stringify([quantity,programId||null,folderId,clean(body.name,120),clean(body.notes,500)])
-  const recover=async()=>{
-    if(!requestKey)return null
-    return await c.env.DB.prepare('SELECT request_payload,receipt_json FROM medical_kit_requests WHERE actor=? AND request_key=?').bind(adminId,requestKey).first()
-  }
-  const previous:any=await recover()
-  if(previous)return previous.request_payload===requestPayload?c.json(JSON.parse(previous.receipt_json),201):c.json({ok:false,error:'La clave ya corresponde a otra solicitud.'},409)
   const codes:any[]=[],reserved=new Set<string>()
   for(let i=0;i<quantity;i++){
     let code=''
@@ -293,16 +283,9 @@ app.post('/api/v1/superadmin/kawmed/batches',requireSuperAdmin('super_admin'),as
   codes.forEach((item,i)=>{item.display_code=shortLabel(startLabel+i+1);item.physical_sequence=startLabel+i+1})
   const statements:any[]=[c.env.DB.prepare('INSERT INTO medical_code_batches(id,program_id,name,quantity,notes,created_by_admin_user_id) VALUES(?,?,?,?,?,?)').bind(id,programId||null,name,quantity,clean(body.notes,500),adminId||null)]
   for(const item of codes){statements.push(c.env.DB.prepare("INSERT INTO medical_access_codes(id,code,batch_id,program_id,station_number,status,created_by_admin_user_id) VALUES(?,?,?,?,?,'available',?)").bind(item.id,item.code,id,programId||null,item.station_number,adminId||null));statements.push(c.env.DB.prepare('INSERT INTO medical_display_identifiers(medical_code_id,display_code,sequence_number) VALUES(?,?,?)').bind(item.id,item.display_code,item.physical_sequence));if(folderId){statements.push(c.env.DB.prepare('INSERT INTO medical_code_folder_members(medical_code_id,folder_id) VALUES (?,?)').bind(item.id,folderId),c.env.DB.prepare("INSERT INTO medical_code_folder_events(medical_code_id,actor,next_folder) SELECT ?,?,name FROM artifact_folders WHERE id=?").bind(item.id,adminId,folderId))}}
-  for(const item of codes) statements.push(...medicalBaseKitRecords(c.env.DB,item.id,adminId))
+  await c.env.DB.batch(statements)
   const appUrl=String(c.env.APP_URL||'https://app.intaprd.com').replace(/\/$/,'')
-  const receipt={ok:true,data:{batch_id:id,name,quantity,sponsored:Boolean(programId),codes:codes.map(x=>({code:x.code,station_number:x.station_number,display_code:x.display_code,claim_url:appUrl+'/claim/kawmed?code='+encodeURIComponent(x.code)}))}}
-  if(requestKey)statements.push(c.env.DB.prepare('INSERT INTO medical_kit_requests(actor,request_key,request_payload,batch_id,receipt_json) VALUES (?,?,?,?,?)').bind(adminId,requestKey,requestPayload,id,JSON.stringify(receipt)))
-  try{await c.env.DB.batch(statements)}catch(error){
-    const existing:any=await recover()
-    if(existing)return existing.request_payload===requestPayload?c.json(JSON.parse(existing.receipt_json),201):c.json({ok:false,error:'La clave ya corresponde a otra solicitud.'},409)
-    throw error
-  }
-  return c.json(receipt,201)
+  return c.json({ok:true,data:{batch_id:id,name,quantity,sponsored:Boolean(programId),codes:codes.map(x=>({code:x.code,station_number:x.station_number,display_code:x.display_code,claim_url:appUrl+'/claim/kawmed?code='+encodeURIComponent(x.code)}))}},201)
 })
 
 app.patch('/api/v1/superadmin/kawmed/codes/:code/status',requireSuperAdmin('super_admin'),async(c:any)=>{
