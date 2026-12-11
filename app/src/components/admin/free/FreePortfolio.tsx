@@ -16,6 +16,13 @@ const DESCRIPTION_LIMIT = 180
 const PORTFOLIO_TITLES = ['Portafolio', 'Mis trabajos', 'Proyectos'] as const
 
 function photoUrl(key: string) {
+  // Starter assets are stored as public Web URLs, not R2 keys.
+  if (/^https:\/\//i.test(key)) {
+    try {
+      const url = new URL(key)
+      if (url.pathname.startsWith('/assets/free-starter/')) return `${String(import.meta.env.VITE_WEB_URL || 'https://intaprd.com').replace(/\/$/, '')}${url.pathname}`
+    } catch { /* fall back to R2 key */ }
+  }
   return `${API_BASE}/public/assets/${key.split('/').map(encodeURIComponent).join('/')}`
 }
 

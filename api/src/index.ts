@@ -1604,9 +1604,8 @@ async function getFreePublicationReadiness(c: any, profileId: string): Promise<F
   ]
   const physicalComplete=templateData.physical_activation_onboarding?.status==='complete'
   const missing=required.filter(([key])=>!steps[key] && !(physicalComplete && ((key==='photo' && profile.avatar_url)||(key==='hero' && profile.hero_url)))).map(([,label])=>label)
-  const [realGallery,realServices,review,bank]=await Promise.all([
+  const [realGallery,review,bank]=await Promise.all([
     c.env.DB.prepare("SELECT COUNT(*) AS n FROM profile_gallery WHERE profile_id=? AND image_key NOT LIKE '%/assets/free-starter/%'").bind(profileId).first(),
-    c.env.DB.prepare("SELECT COUNT(*) AS n FROM profile_products WHERE profile_id=? AND id NOT LIKE 'starter:%' AND trim(coalesce(title,''))<>''").bind(profileId).first(),
     c.env.DB.prepare("SELECT enabled,google_review_url FROM profile_review_settings WHERE profile_id=?").bind(profileId).first().catch(()=>null),
     c.env.DB.prepare("SELECT COUNT(*) AS n FROM profile_bank_accounts WHERE profile_id=? AND is_active=1").bind(profileId).first().catch(()=>null),
   ])
@@ -1614,8 +1613,7 @@ async function getFreePublicationReadiness(c: any, profileId: string): Promise<F
     {id:'identity',label:'Foto o logo propio',done:steps.photo},
     {id:'identity',label:'Portada propia',done:steps.hero},
     {id:'identity',label:'Cuenta un poco sobre ti o tu trabajo',done:!!String(profile.bio||'').trim() && profile.bio!==templateData.free_starter_temporary_bio},
-    {id:'services',label:'Tus servicios o productos',done:Number(realServices?.n||0)>0},
-    {id:'portfolio',label:'Tus trabajos: '+Number(realGallery?.n||0)+'/5 fotos propias',done:Number(realGallery?.n||0)>=5},
+    {id:'portfolio',label:'Tu portafolio: '+Number(realGallery?.n||0)+'/5 fotos propias',done:Number(realGallery?.n||0)>=5},
     {id:'reviews',label:'Reseñas de Google',done:Number(review?.enabled)===1 && !!review?.google_review_url},
     {id:'bank',label:'Cuentas bancarias',done:Number(bank?.n||0)>0},
   ]
