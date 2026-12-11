@@ -28,6 +28,7 @@ zone_name = "intaprd.com"
 #   `wrangler secret put`; el secreto se actualiza sin reescribir el front door.
 
 [vars]
+GOOGLE_REVIEWS_SEARCH_ENABLED = "1"
 INTAPCARD_MULTI_PROFILE_ENABLED = "1"
 ENVIRONMENT = "preview"
 WORKER_NAME = "intap-api-preview"
