@@ -1,4 +1,5 @@
 import app from './index'
+import { resolveClassicEditorProfile } from './intap-active-account'
 import { cookieNames } from './lib/cookies'
 
 const TEAM_PAGE_SIZE = 8
@@ -40,11 +41,11 @@ function generateTeamCode() {
 async function getMasterTeam(c:any,userId:string){
   const membership=await c.env.DB.prepare(`SELECT id FROM team_members WHERE user_id=? LIMIT 1`).bind(userId).first()
   if(membership)return null
-  const profile=await c.env.DB.prepare(`SELECT id,name FROM profiles WHERE user_id=? AND is_active=1 LIMIT 1`).bind(userId).first()
-  if(!profile)return null
+  const profile=await resolveClassicEditorProfile(c,userId)
+  if(!profile || !await c.env.DB.prepare(`SELECT id FROM profiles WHERE id=? AND is_active=1`).bind(profile.id).first())return null
   let team=await c.env.DB.prepare(`SELECT * FROM team_workspaces WHERE owner_user_id=? LIMIT 1`).bind(userId).first()
   if(!team){const id=crypto.randomUUID();await c.env.DB.prepare(`INSERT INTO team_workspaces(id,master_profile_id,owner_user_id,name,status,created_at,updated_at) VALUES(?,?,?,NULL,'active',datetime('now'),datetime('now'))`).bind(id,String((profile as any).id),userId).run();team=await c.env.DB.prepare(`SELECT * FROM team_workspaces WHERE id=? LIMIT 1`).bind(id).first()}
-  return team
+  return team && String((team as any).master_profile_id)===String(profile.id) ? team : null
 }
 async function teamAccess(c:any,userId:string){
   const master=await c.env.DB.prepare(`SELECT id team_id,'master' role FROM team_workspaces WHERE owner_user_id=? AND status='active' LIMIT 1`).bind(userId).first()

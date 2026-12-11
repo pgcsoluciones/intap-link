@@ -3484,11 +3484,9 @@ app.get('/api/v1/profile/gallery/:profileId', requireAuth, async (c) => {
   const userId = c.get('userId') as string
   const profileId = c.req.param('profileId')
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id FROM profiles WHERE id = ? AND user_id = ? LIMIT 1`
-  ).bind(profileId, userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
 
-  if (!profile) {
+  if (!profile || String(profile.id)!==profileId) {
     return c.json({ ok: false, error: 'Forbidden' }, 403)
   }
 

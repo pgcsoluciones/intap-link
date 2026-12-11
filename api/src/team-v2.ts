@@ -1,4 +1,5 @@
 import app from './index'
+import { resolveClassicEditorProfile } from './intap-active-account'
 import { cookieNames } from './lib/cookies'
 
 const TEAM_CODE_TTL_HOURS = 24
@@ -80,8 +81,8 @@ async function ensureMasterTeam(c: any, userId: string) {
   await cleanupExpiredTeamCodes(c.env)
   const membership = await c.env.DB.prepare(`SELECT id FROM team_members WHERE user_id=? LIMIT 1`).bind(userId).first()
   if (membership) return null
-  const profile = await c.env.DB.prepare(`SELECT id,name FROM profiles WHERE user_id=? AND is_active=1 LIMIT 1`).bind(userId).first()
-  if (!profile) return null
+  const profile = await resolveClassicEditorProfile(c,userId)
+  if (!profile || !await c.env.DB.prepare(`SELECT id FROM profiles WHERE id=? AND is_active=1`).bind(profile.id).first()) return null
   let team = await c.env.DB.prepare(`SELECT * FROM team_workspaces WHERE owner_user_id=? LIMIT 1`).bind(userId).first()
   if (!team) {
     const id = crypto.randomUUID()
@@ -89,7 +90,7 @@ async function ensureMasterTeam(c: any, userId: string) {
       .bind(id,String((profile as any).id),userId,String((profile as any).name || 'Mi equipo')).run()
     team = await c.env.DB.prepare(`SELECT * FROM team_workspaces WHERE id=? LIMIT 1`).bind(id).first()
   }
-  return team
+  return team && String((team as any).master_profile_id)===String(profile.id) ? team : null
 }
 
 app.get('/api/v1/me/team/context', requireTeamAuth, async (c: any) => {
@@ -176,6 +177,10 @@ app.post('/api/v1/me/team/join', requireTeamAuth, async (c:any)=>{
   if(String((invite as any).team_owner_user_id)===userId)return c.json({ok:false,error:'El administrador Team no puede usar su propio código como miembro.'},409)
   if(await c.env.DB.prepare(`SELECT id FROM team_members WHERE user_id=? LIMIT 1`).bind(userId).first())return c.json({ok:false,error:'Esta cuenta ya pertenece a un Team.'},409)
   if(await c.env.DB.prepare(`SELECT id FROM team_workspaces WHERE owner_user_id=? LIMIT 1`).bind(userId).first())return c.json({ok:false,error:'Una cuenta administradora Team no puede convertirse en miembro.'},409)
+
+  // Never repurpose an independent profile belonging to the multi-account test identity.
+  const identity = await c.env.DB.prepare(`SELECT email FROM users WHERE id=? LIMIT 1`).bind(userId).first()
+  if (String((identity as any)?.email || '').trim().toLowerCase()==='intapcard@gmail.com' && await c.env.DB.prepare(`SELECT id FROM profiles WHERE user_id=? LIMIT 1`).bind(userId).first()) return c.json({ok:false,error:'La vinculación Team no puede reutilizar un perfil independiente de Intapcard.'},409)
 
   const existingProfile=await c.env.DB.prepare(`SELECT id,slug FROM profiles WHERE user_id=? LIMIT 1`).bind(userId).first();const profileId=existingProfile?String((existingProfile as any).id):crypto.randomUUID();const slug=existingProfile?String((existingProfile as any).slug||''):await nextTeamMemberSlug(c,String((invite as any).team_id),String((invite as any).master_slug||'team'))
   const permissions=readPermissions((invite as any).permissions_json);const masterTemplate=jsonObject((invite as any).master_template_data);const nextTemplate={...masterTemplate,role:'',free_identity_confirmed:false,team_member:true,team_id:String((invite as any).team_id),team_master_profile_id:String((invite as any).master_profile_id),team_permissions:permissions,team_joined_at:new Date().toISOString()}
