@@ -1,3 +1,4 @@
+import { resolveClassicEditorProfile } from './intap-active-account'
 import app from './index'
 import { cookieNames } from './lib/cookies'
 import { requireSuperAdmin } from './lib/admin-auth'
@@ -171,9 +172,8 @@ app.post('/api/v1/me/feature-promotions/redeem', requirePromotionUser, async (c:
   const code = cleanCode(body.code)
   if (!code) return c.json({ ok: false, error: 'Indica un código promocional.' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id, plan_id FROM profiles WHERE user_id = ? AND is_active = 1 LIMIT 1`,
-  ).bind(userId).first()
+  const selected = await resolveClassicEditorProfile(c,userId)
+  const profile = selected ? await c.env.DB.prepare(`SELECT id, plan_id FROM profiles WHERE user_id = ? AND id = ? AND is_active = 1 LIMIT 1`).bind(userId,selected.id).first() : null
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado.' }, 404)
 
   const promotion = await c.env.DB.prepare(

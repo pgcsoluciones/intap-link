@@ -1,3 +1,4 @@
+import { resolveClassicEditorProfile } from './intap-active-account'
 import app from './preview-entry'
 import { cookieNames } from './lib/cookies'
 import { applyFreeDemoDelegation, freeDemoDelegationError } from './lib/free-demo-delegation'
@@ -94,9 +95,7 @@ function isStarterCall(value: unknown) {
 app.get('/api/v1/me/free/quick-actions', requirePreviewAuth, async (c: any) => {
   const userId = c.get('userId') as string
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id, template_data FROM profiles WHERE user_id = ? LIMIT 1`,
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
 
   if (!profile) {
     return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
@@ -194,9 +193,7 @@ app.put('/api/v1/me/free/quick-actions', requirePreviewAuth, async (c: any) => {
     return c.json({ ok: false, error: 'No puedes repetir un acceso rápido.' }, 400)
   }
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id, template_data FROM profiles WHERE user_id = ? LIMIT 1`,
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
 
   if (!profile) {
     return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)

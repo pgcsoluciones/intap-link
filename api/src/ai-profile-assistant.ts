@@ -1,3 +1,4 @@
+import { resolveClassicEditorProfile } from './intap-active-account'
 import app from './preview-entry'
 import { cookieNames } from './lib/cookies'
 
@@ -197,9 +198,11 @@ function validateAssistantResult(raw: unknown, maxServices: number, maxPortfolio
 
 
 async function ownerContext(c: any, userId: string) {
+  const selected = await resolveClassicEditorProfile(c,userId)
+  if (!selected) return null
   const profile = await c.env.DB.prepare(
-    `SELECT id, slug, plan_id, name, bio, category, subcategory, template_data FROM profiles WHERE user_id = ? LIMIT 1`,
-  ).bind(userId).first()
+    `SELECT id, slug, plan_id, name, bio, category, subcategory, template_data FROM profiles WHERE user_id = ? AND id = ? LIMIT 1`,
+  ).bind(userId,selected.id).first()
   if (!profile) return null
   const profileId = String((profile as any).id)
   const [servicesResult, portfolioResult, contact] = await Promise.all([

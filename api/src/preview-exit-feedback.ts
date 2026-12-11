@@ -1,3 +1,4 @@
+import { resolveClassicEditorProfile } from './intap-active-account'
 import app from './preview-entry'
 import { cookieNames } from './lib/cookies'
 
@@ -48,9 +49,7 @@ async function trialEligibility(c: any, profileId: string) {
 
 app.get('/api/v1/me/profile/exit-options', requirePreviewAuth, async (c: any) => {
   const userId = c.get('userId') as string
-  const profile = await c.env.DB.prepare(
-    `SELECT id, slug FROM profiles WHERE user_id = ? LIMIT 1`,
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
 
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado.' }, 404)
   const trial = await trialEligibility(c, String((profile as any).id))
@@ -76,9 +75,7 @@ app.post('/api/v1/me/profile/exit-feedback', requirePreviewAuth, async (c: any) 
   const improvementTwo = String(body.improvement_two || '').trim().slice(0, 600)
   if (!reason) return c.json({ ok: false, error: 'Selecciona el motivo principal.' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id, slug FROM profiles WHERE user_id = ? LIMIT 1`,
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile) return c.json({ ok: false, error: 'Perfil no encontrado.' }, 404)
 
   const profileId = String((profile as any).id)

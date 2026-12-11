@@ -1,3 +1,4 @@
+import { resolveClassicEditorProfile } from './intap-active-account'
 import app from './preview-entry'
 import { cookieNames } from './lib/cookies'
 
@@ -37,7 +38,7 @@ async function createLifecycleNotification(c: any, input: {
   actionUrl: string
 }) {
   const userId = c.get('userId') as string
-  const profile = await c.env.DB.prepare(`SELECT id FROM profiles WHERE user_id = ? LIMIT 1`).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   const profileId = profile ? String((profile as any).id || '') || null : null
 
   await c.env.DB.prepare(
@@ -67,7 +68,7 @@ app.post('/api/v1/me/notifications/welcome', requireLifecycleAuth, async (c: any
 
 app.post('/api/v1/me/notifications/profile-published', requireLifecycleAuth, async (c: any) => {
   const userId = c.get('userId') as string
-  const profile = await c.env.DB.prepare(`SELECT id, is_published FROM profiles WHERE user_id = ? LIMIT 1`).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
   if (!profile || Number((profile as any).is_published || 0) !== 1) {
     return c.json({ ok: false, error: 'El perfil todavía no está publicado.' }, 409)
   }

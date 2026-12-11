@@ -1,3 +1,4 @@
+import { resolveClassicEditorProfile } from './intap-active-account'
 import app from './preview-entry'
 import { cookieNames } from './lib/cookies'
 import { requireSuperAdmin } from './lib/admin-auth'
@@ -94,9 +95,7 @@ app.post('/api/v1/me/support-tickets', requirePreviewAuth, async (c: any) => {
   if (message.length < 8) return c.json({ ok: false, error: 'Cuéntanos un poco más para poder ayudarte.' }, 400)
   if (message.length > 1200) return c.json({ ok: false, error: 'El mensaje es demasiado largo.' }, 400)
 
-  const profile = await c.env.DB.prepare(
-    `SELECT id, slug FROM profiles WHERE user_id = ? LIMIT 1`,
-  ).bind(userId).first()
+  const profile = await resolveClassicEditorProfile(c,userId)
 
   const subjectLabels: Record<string, string> = {
     editor: 'Duda sobre edición',
