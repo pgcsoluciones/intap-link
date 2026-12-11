@@ -35,7 +35,7 @@ app.get('/api/v1/me/intapcard/activation-link',requireUser,async(c:any)=>{
   if(!row)return c.json({ok:false,error:'Producto no encontrado.'},404)
   const role=String((row as any).artifact_role||'')
   if(role&&!['master','beneficiary'].includes(role))return c.json({ok:false,error:'Producto no reconocido.'},409)
-  return c.json({ok:true,data:{kind:role==='master'?'sponsor_master':role==='beneficiary'?'sponsored':'product'}},200,{'Cache-Control':'no-store'})
+  return c.json({ok:true,data:{kind:role==='master'?'sponsor_master':role==='beneficiary'?'sponsored':'product',new_independent_enabled:String(c.env.INTAPCARD_MULTI_PROFILE_ENABLED||'')==='1'}},200,{'Cache-Control':'no-store'})
 })
 
 app.get('/api/v1/me/home-route',requireUser,async(c:any)=>{

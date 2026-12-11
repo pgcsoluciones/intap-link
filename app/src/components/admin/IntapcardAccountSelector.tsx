@@ -62,7 +62,7 @@ export default function IntapcardAccountSelector(){
         // Server classifies by device, never by a category chosen by the client.
         const inspected:any=await apiGet('/me/intapcard/activation-link?public_code='+encodeURIComponent(link.identifier))
         if(!inspected?.ok||!['product','sponsored','sponsor_master'].includes(inspected.data?.kind))throw Error(inspected?.error||'No pudimos identificar el producto.')
-        if(inspected.data.kind==='product'&&accounts.some(account=>account.kind==='free'||account.kind==='paid')){
+        if(inspected.data.kind==='product'&&!inspected.data.new_independent_enabled&&accounts.some(account=>account.kind==='free'||account.kind==='paid')){
           setActivationError('Este correo ya tiene un perfil Free/Link. No hemos utilizado el código ni modificado la cuenta existente.');return
         }
       }

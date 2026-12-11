@@ -227,6 +227,8 @@ app.get('/api/v1/me/artifacts/scan/pending', requireScanAuth, async (c: any) => 
     `SELECT id, slug FROM profiles WHERE user_id = ? LIMIT 1`,
   ).bind(userId).first()
 
+  const newIndependent = String(c.env.INTAPCARD_MULTI_PROFILE_ENABLED || '') === '1'
+    && String((user as any)?.email || '').trim().toLowerCase() === 'intapcard@gmail.com'
   return c.json({
     ok: true,
     data: {
@@ -235,8 +237,8 @@ app.get('/api/v1/me/artifacts/scan/pending', requireScanAuth, async (c: any) => 
       product_type: String((row as any).product_type || 'other'),
       label: productLabel(String((row as any).product_type || 'other')),
       email: String((user as any)?.email || ''),
-      has_profile: !!profile,
-      profile_slug: profile ? String((profile as any).slug || '') : null,
+      has_profile: !!profile && !newIndependent,
+      profile_slug: profile && !newIndependent ? String((profile as any).slug || '') : null,
     },
   })
 })
@@ -277,6 +279,10 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
     `SELECT id, slug FROM profiles WHERE user_id = ? LIMIT 1`,
   ).bind(userId).first()
 
+  const multiProfileEnabled = String(c.env.INTAPCARD_MULTI_PROFILE_ENABLED || '') === '1'
+    && String((identity as any)?.email || '').trim().toLowerCase() === 'intapcard@gmail.com'
+  if (multiProfileEnabled) profile = null
+
   // The directory's historical restriction must also hold for direct scans.
   // Never consume another device into an existing Intapcard Free/Link profile.
   if (String((identity as any)?.email || '').trim().toLowerCase() === 'intapcard@gmail.com' && profile) {
@@ -301,8 +307,8 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
           (id, user_id, slug, plan_id, theme_id, layout_id, is_published, template_data)
          SELECT ?, ?, ?, 'free', 'default', 'esencial', 0,
                 '{"physical_activation_onboarding":{"version":1,"step":1,"status":"in_progress"}}'
-          WHERE NOT EXISTS (SELECT 1 FROM profiles WHERE user_id = ?)`,
-      ).bind(profileId, userId, temporarySlug, userId),
+          WHERE (? = 1 OR NOT EXISTS (SELECT 1 FROM profiles WHERE user_id = ?))`,
+      ).bind(profileId, userId, temporarySlug, multiProfileEnabled ? 1 : 0, userId),
     )
   }
 
