@@ -137,10 +137,16 @@ export default function AdminGuard({ children, requireProfile = true, planScope 
           const local=String(sessionStorage.getItem(INTAP_ACTIVE_TAB_STORAGE)||'')
           // Fresh cross-domain public->App navigation may attach to the already
           // selected account. A stale old tab cannot silently renew its token.
-          if (!local && /^[a-f0-9]{32}$/.test(fresh)) sessionStorage.setItem(INTAP_ACTIVE_TAB_STORAGE,fresh)
+          if (!local && /^[a-f0-9]{32}$/.test(fresh)) {
+            sessionStorage.setItem(INTAP_ACTIVE_TAB_STORAGE,fresh)
+            json = await apiGet('/me')
+            if (!json?.ok) {navigate('/admin/accounts',{replace:true});return}
+          }
           else {navigate('/admin/accounts',{replace:true});return}
         }
         const path = location.pathname
+        const requestedSlug=new URLSearchParams(location.search).get('slug')
+        if (path==='/admin/free/shell-preview' && requestedSlug && requestedSlug!==String(json.data?.slug||'')) {navigate('/admin/accounts',{replace:true});return}
         const kind=String(active.kind||'')
         const allowed = (
           hasVerifiedScanActivation ||

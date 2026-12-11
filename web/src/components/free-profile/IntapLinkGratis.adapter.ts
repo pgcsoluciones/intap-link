@@ -265,13 +265,13 @@ export function adaptPublicProfileApiResponse(payload: unknown): FreeProfileAdap
   const mapLink = findLinkUrl(links, isMapLink)
   const realPhoneSource = readString(contact, 'phone')
   const realWhatsappSource = readString(data, 'whatsapp_number', 'whatsappNumber') || readString(contact, 'whatsapp') || whatsappLink
-  const phone = normalizePhone(realPhoneSource) || (starterGenerated ? STARTER_PHONE : '')
+  const phone = normalizePhone(realPhoneSource) || (starterGenerated && templateData.free_starter_fill_missing !== true ? STARTER_PHONE : '')
   const whatsapp = normalizePhone(realWhatsappSource) || phone
   const email = readString(contact, 'email')
   const realInstagramRaw = findSocialUrl(socialLinks, 'instagram') || findSocialUrl(socialLinks, 'free_instagram') || findLinkUrl(links, (_, url) => url.includes('instagram.com'))
-  const instagram = normalizeInstagram(realInstagramRaw) || (starterGenerated ? STARTER_INSTAGRAM : '')
+  const instagram = normalizeInstagram(realInstagramRaw) || (starterGenerated && templateData.free_starter_fill_missing !== true ? STARTER_INSTAGRAM : '')
   const realLocation = readString(contact, 'map_url') || findSocialUrl(socialLinks, 'location') || findSocialUrl(socialLinks, 'free_location') || mapLink
-  const location = realLocation || (starterGenerated ? STARTER_LOCATION : '')
+  const location = realLocation || (starterGenerated && templateData.free_starter_fill_missing !== true ? STARTER_LOCATION : '')
   const role = readString(templateData, 'role', 'title') || readString(data, 'subcategory', 'category') || starter.role
   const greetingName = readString(templateData, 'whatsapp_greeting_name') || name.split(/\s+/)[0] || name
   const portrait = readString(data, 'avatarUrl', 'avatar_url') || (starterGenerated ? starterAsset(0) : '') || buildAvatarPlaceholder(name, colors)

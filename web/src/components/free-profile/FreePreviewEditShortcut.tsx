@@ -19,9 +19,13 @@ export default function FreePreviewEditShortcut() {
     return()=>observer.disconnect()
   },[])
 
+  const slug=window.location.pathname.split('/').filter(Boolean)[0] || ''
+  const hint=new URLSearchParams(window.location.hash.slice(1))
+  const returnPath=hint.get('kawvo_shell')==='1' && hint.get('slug')===slug
+    ? '/admin/free/shell-preview?'+new URLSearchParams({kawvo_shell:'1',resume:'profile',slug}) : '/admin/free'
   const link=(
     <a
-      href={`${appUrl}/admin/free`}
+      href={`${appUrl}${returnPath}`}
       aria-label="Volver a editar mi perfil"
       style={{ display:'inline-flex',alignItems:'center',gap:6,minHeight:34,padding:'7px 10px',borderRadius:999,background:'#07111f',color:'#fff',fontFamily:'Inter, system-ui, sans-serif',fontSize:11.5,fontWeight:900,textDecoration:'none',boxShadow:'0 8px 18px rgba(15,23,42,.18)',border:'1px solid rgba(255,255,255,.18)',whiteSpace:'nowrap' }}
     >

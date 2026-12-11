@@ -22,6 +22,12 @@ const PALETTES: Palette[] = [
   { id: 'arena', label: 'Arena', color: '#B7791F' },
 ]
 
+function ImageThumbnail({file, url, remove}: {file?:File|null;url?:string;remove?:()=>void}) {
+  const [preview,setPreview]=useState('')
+  useEffect(()=>{if(!file){setPreview('');return}const src=URL.createObjectURL(file);setPreview(src);return()=>URL.revokeObjectURL(src)},[file])
+  return preview||url ? <div className="mt-2"><img src={preview||url} alt="Imagen seleccionada" className="h-24 max-w-full rounded-xl object-contain"/>{file&&remove&&<button type="button" onClick={remove} className="text-sm text-slate-600">Eliminar selección</button>}</div>:null
+}
+
 function asObject(value: unknown): Record<string, any> {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, any>
   if (typeof value === 'string') {
@@ -63,7 +69,7 @@ export default function FreeActivationOnboarding() {
   const [subcategory, setSubcategory] = useState('')
   const [serviceTitle, setServiceTitle] = useState('')
   const [serviceDescription, setServiceDescription] = useState('')
-  const [portfolioFile, setPortfolioFile] = useState<File | null>(null)
+  const [portfolioFiles, setPortfolioFiles] = useState<File[]>([])
 
   const subcategories = useMemo(() => resolveFreeSubcategories(category), [category])
 
@@ -96,6 +102,7 @@ export default function FreeActivationOnboarding() {
           setInstagram(String(stored))
         }
       }
+      setServiceDescription(String(data.bio || ''))
       setName(String(data.name || ''))
       setRole(String(td.role || td.title || ''))
       setCategory(String(data.category || ''))
@@ -115,7 +122,6 @@ export default function FreeActivationOnboarding() {
         if (rows[0]) {
           setExistingServiceId(String(rows[0].id || ''))
           setServiceTitle(String(rows[0].title || ''))
-          setServiceDescription(String(rows[0].description || ''))
         }
       }
     }).catch(() => {
@@ -230,7 +236,7 @@ export default function FreeActivationOnboarding() {
     setBusy(true); setError('')
     try {
       const nextTemplate = { ...await currentTemplate(), role: role.trim(), physical_activation_onboarding: { version: 1, step: 3, status: 'in_progress', updated_at: new Date().toISOString() } }
-      const profileResult: any = await apiPut('/me/profile', { category, subcategory: subcategory || '', template_data: nextTemplate })
+      const profileResult: any = await apiPut('/me/profile', { category, subcategory: subcategory || '', layout_id: 'impacto', ...(serviceDescription.trim() ? {bio:serviceDescription.trim()} : {}), template_data: nextTemplate })
       if (!profileResult?.ok) throw new Error(profileResult?.error || 'No pudimos guardar tu actividad.')
       if (serviceTitle.trim()) {
         const currentProducts: any = await apiGet('/me/products')
@@ -243,12 +249,14 @@ export default function FreeActivationOnboarding() {
           : await apiPost('/me/products', { title: serviceTitle.trim(), description: serviceDescription.trim() })
         if (!serviceResult?.ok) throw new Error(serviceResult?.error || 'No pudimos guardar el servicio. Puedes continuar y agregarlo después desde el panel.')
       }
-      if (portfolioFile) {
+      for (const portfolioFile of portfolioFiles) {
         const upload: any = await uploadImage('/profile/gallery/upload', portfolioFile, 1600, 'portfolio')
         if (!upload?.ok) throw new Error(upload?.error || 'No pudimos guardar la foto de tu trabajo.')
-        setPortfolioFile(null)
+        setPortfolioFiles(current=>current.filter(file=>file!==portfolioFile))
       }
-      const doneTemplate = { ...await currentTemplate(), role: role.trim(), physical_activation_onboarding: { version: 1, step: 3, status: 'complete', updated_at: new Date().toISOString() } }
+      const starter: any = await apiPost('/me/free/starter/apply', {category, subcategory:subcategory || category, variant:1, fill_missing:true})
+      if (!starter?.ok) throw new Error(starter?.error || 'No pudimos preparar el contenido inicial.')
+      const doneTemplate = { ...await currentTemplate(), role: role.trim() || subcategory || category, physical_activation_onboarding: { version: 1, step: 3, status: 'complete', updated_at: new Date().toISOString() } }
       const done: any = await apiPut('/me/profile', { template_data: doneTemplate })
       if (!done?.ok) throw new Error(done?.error || 'Guardamos tu perfil, pero no pudimos cerrar el onboarding. Puedes continuar desde aquí.')
       navigate('/admin/free', { replace: true })
@@ -261,7 +269,7 @@ export default function FreeActivationOnboarding() {
 
   const field = 'mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-medium outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100'
   const label = 'block text-sm font-bold text-slate-800'
-  const subheading = step === 1 ? 'Tus datos' : step === 2 ? 'Tu apariencia' : 'Tu actividad'
+  const subheading = step === 1 ? 'Cuéntanos sobre ti' : step === 2 ? 'Personaliza tu presentación' : 'Muestra tus trabajos'
   const progress = (
     <div className="mb-6 flex gap-2" aria-label={'Paso ' + step + ' de 3'}>
       {[1, 2, 3].map(value => <span key={value} className={'h-1.5 flex-1 rounded-full ' + (step >= value ? 'bg-cyan-500' : 'bg-slate-200')} />)}
@@ -273,7 +281,7 @@ export default function FreeActivationOnboarding() {
       const image = new File([blob], crop.file.name, { type: blob.type })
       if (crop.kind === 'avatar') setAvatarFile(image)
       else if (crop.kind === 'hero') setHeroFile(image)
-      else setPortfolioFile(image)
+      else setPortfolioFiles(current=>[...current,image].slice(0,5))
       setCrop(null)
     }} />}
     <main className="min-h-screen bg-[#f7f9fc] px-4 py-7 font-['Inter'] text-slate-950 sm:px-5">
@@ -309,6 +317,7 @@ export default function FreeActivationOnboarding() {
           </fieldset>
           <label className={label}>Foto o logo de perfil<input className={field} type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) setCrop({ file, kind: 'avatar' }) }} /><span className="mt-1 block text-xs font-medium text-slate-500">{avatarFile?.name || (profile.avatar_url ? 'Ya tienes una imagen; puedes reemplazarla.' : 'Puedes agregarla después.')}</span></label>
           <label className={label}>Portada<input className={field} type="file" accept="image/jpeg,image/png,image/webp" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) setCrop({ file, kind: 'hero' }) }} /><span className="mt-1 block text-xs font-medium text-slate-500">{heroFile?.name || (profile.hero_url ? 'Ya tienes una portada; puedes reemplazarla.' : 'Puedes agregarla después.')}</span></label>
+          <ImageThumbnail file={avatarFile} url={profile.avatar_url} remove={()=>setAvatarFile(null)}/><ImageThumbnail file={heroFile} url={profile.hero_url} remove={()=>setHeroFile(null)}/>
           <div className="grid grid-cols-2 gap-3">
             <button type="button" onClick={() => setStep(1)} disabled={busy} className="rounded-2xl border border-slate-200 bg-white px-4 py-4 text-sm font-extrabold text-slate-700">Volver</button>
             <button type="button" onClick={saveStepTwo} disabled={busy} className="rounded-2xl bg-slate-950 px-4 py-4 text-sm font-extrabold text-white disabled:opacity-50">{busy ? 'Guardando…' : 'Continuar'}</button>
@@ -316,22 +325,23 @@ export default function FreeActivationOnboarding() {
         </div>}
 
         {step === 3 && <div className="mt-6 space-y-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-          <label className={label}>Actividad principal
+          <label className={label}>¿A qué te dedicas?
             <select className={field} value={category} onChange={event => { setCategory(event.target.value); setSubcategory('') }}>
               <option value="">Selecciona una categoría</option>
               {FREE_PROFILE_CATEGORIES.map(item => <option key={item} value={item}>{item}</option>)}
             </select>
           </label>
-          {subcategories.length > 0 && <label className={label}>¿Qué opción te describe mejor?
+          {subcategories.length > 0 && <label className={label}>¿En qué te especializas?
             <select className={field} value={subcategory} onChange={event => setSubcategory(event.target.value)}>
               <option value="">Selecciona una opción</option>
               {subcategories.map(item => <option key={item} value={item}>{item}</option>)}
             </select>
           </label>}
-          <label className={label}>Servicio o trabajo destacado <span className="font-medium text-slate-500">(opcional)</span><input className={field} value={serviceTitle} maxLength={120} onChange={event => setServiceTitle(event.target.value)} placeholder="Ej.: Consultoría personalizada" /></label>
-          <label className={label}>Descripción breve <span className="font-medium text-slate-500">(opcional)</span><textarea className={field + ' min-h-24'} value={serviceDescription} maxLength={500} onChange={event => setServiceDescription(event.target.value)} placeholder="Explica en una frase qué ofreces." /></label>
-          <label className={label}>Foto de trabajo o servicio <span className="font-medium text-slate-500">(opcional)</span><input className={field} type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) setCrop({ file, kind: 'portfolio' }) }} /><span className="mt-1 block text-xs font-medium text-slate-500">{portfolioFile?.name || 'La foto se agregará a tu portafolio.'}</span></label>
-          <p className="rounded-xl bg-cyan-50 p-3 text-xs leading-5 text-cyan-900">Tu perfil se conservará como borrador privado. Lo revisarás y publicarás desde el panel cuando esté listo.</p>
+          <label className={label}>¿Qué servicios o productos ofreces? <span className="font-medium text-slate-500">(opcional)</span><input className={field} value={serviceTitle} maxLength={120} onChange={event => setServiceTitle(event.target.value)} placeholder="Ej.: Consultoría personalizada" /></label>
+          <label className={label}>Cuenta un poco sobre ti o tu trabajo <span className="font-medium text-slate-500">(opcional)</span><textarea className={field + ' min-h-24'} value={serviceDescription} maxLength={500} onChange={event => setServiceDescription(event.target.value)} placeholder="Explica en una frase qué ofreces." /></label>
+          <label className={label}>Agrega fotos de tus trabajos o productos <span className="font-medium text-slate-500">(opcional)</span><input className={field} type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file && portfolioFiles.length<5) setCrop({ file, kind: 'portfolio' }) }} /><span className="mt-1 block text-xs font-medium text-slate-500">{portfolioFiles.length}/5 fotos seleccionadas</span></label>
+          <div className="grid grid-cols-2 gap-2">{portfolioFiles.map((file,i)=><ImageThumbnail key={i} file={file} remove={()=>setPortfolioFiles(current=>current.filter(item=>item!==file))}/>)}</div>
+          <p className="rounded-xl bg-cyan-50 p-3 text-xs leading-5 text-cyan-900">Si te falta contenido, prepararemos imágenes y textos de ejemplo según tu actividad. Tu perfil seguirá como borrador privado hasta que lo publiques.</p>
           <div className="grid grid-cols-2 gap-3">
             <button type="button" onClick={() => setStep(2)} disabled={busy} className="rounded-2xl border border-slate-200 bg-white px-4 py-4 text-sm font-extrabold text-slate-700">Volver</button>
             <button type="button" onClick={finishOnboarding} disabled={busy} className="rounded-2xl bg-slate-950 px-4 py-4 text-sm font-extrabold text-white disabled:opacity-50">{busy ? 'Guardando…' : 'Ir a mi panel'}</button>

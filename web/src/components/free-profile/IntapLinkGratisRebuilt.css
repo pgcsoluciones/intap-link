@@ -1541,3 +1541,6 @@
 /* Trial live edit: avatar control must remain visible outside circular crop */
 .ilx-impact-avatar.ilx-live-editable{overflow:visible!important;position:relative;z-index:12}.ilx-impact-avatar.ilx-live-editable>img{border-radius:50%;overflow:hidden}.ilx-impact-avatar.ilx-live-editable>.ilx-live-edit{right:-8px!important;bottom:4px!important;top:auto!important;z-index:20!important}
 .ilx-personal-image.ilx-live-editable,.ilx-essential-image.ilx-live-editable{overflow:visible!important;position:relative}
+
+/* Keep image geometry independent of intrinsic dimensions. */
+.ilx-essential-image.ilx-live-editable > img,.ilx-impact-avatar.ilx-live-editable > img { width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit; }

@@ -1,3 +1,4 @@
+import { resolveClassicEditorProfile } from './intap-active-account'
 import app from './preview-entry'
 import { cookieNames } from './lib/cookies'
 import { resolveFreeStarterContent } from '../../shared/free-profile-starter-content'
@@ -73,12 +74,10 @@ app.post('/api/v1/me/free/starter/apply', requirePreviewAuth, async (c: any) => 
     return c.json({ ok: false, error: 'Actividad comercial y subcategoría son requeridas.' }, 400)
   }
 
-  const row = await c.env.DB.prepare(
-    `SELECT id, slug, template_data
-       FROM profiles
-      WHERE user_id = ?
-      LIMIT 1`,
-  ).bind(userId).first()
+  const owned = await resolveClassicEditorProfile(c, userId)
+  const row: any = owned && String(owned.plan_id || 'free') === 'free'
+    ? await c.env.DB.prepare('SELECT * FROM profiles WHERE id=? AND user_id=?').bind(owned.id,userId).first()
+    : null
 
   if (!row) return c.json({ ok: false, error: 'Perfil no encontrado' }, 404)
 
@@ -102,6 +101,28 @@ app.post('/api/v1/me/free/starter/apply', requirePreviewAuth, async (c: any) => 
     const parsed = JSON.parse(String((row as any).template_data || '{}'))
     if (parsed && typeof parsed === 'object') previousTemplate = parsed
   } catch { previousTemplate = {} }
+
+  // Physical activation: fill only empty content, never seed contact details.
+  if (body.fill_missing === true) {
+    if (Number(row.is_published) === 1 || previousTemplate.physical_activation_onboarding?.status !== 'in_progress') return c.json({ok:false,error:'Borrador de activación requerido'},409)
+    const [gallery, products] = await Promise.all([
+      c.env.DB.prepare('SELECT COUNT(*) AS n FROM profile_gallery WHERE profile_id=?').bind(profileId).first(),
+      c.env.DB.prepare('SELECT COUNT(*) AS n FROM profile_products WHERE profile_id=?').bind(profileId).first(),
+    ])
+    const td = {...previousTemplate, role: previousTemplate.role || subcategory || starter.role,
+      free_identity_confirmed: true, free_starter_generated:true, free_starter_fill_missing:true, free_starter_category:starter.category,
+      free_starter_subcategory:subcategory, free_starter_temporary_bio: String(row.bio || '').trim() ? (previousTemplate.free_starter_temporary_bio === row.bio ? row.bio : null) : starter.bio}
+    const statements = [c.env.DB.prepare(`UPDATE profiles SET layout_id='impacto',
+      bio=CASE WHEN trim(coalesce(bio,''))='' THEN ? ELSE bio END,
+      avatar_url=CASE WHEN trim(coalesce(avatar_url,''))='' THEN ? ELSE avatar_url END,
+      hero_url=CASE WHEN trim(coalesce(hero_url,''))='' THEN ? ELSE hero_url END,
+      template_data=? WHERE id=? AND user_id=? AND is_published=0`)
+      .bind(starter.bio,portraitUrl,heroUrl,JSON.stringify(td),profileId,userId)]
+    if (!Number(gallery?.n)) for (const [i,url] of urls.slice(1,6).entries()) statements.push(c.env.DB.prepare(`INSERT OR IGNORE INTO profile_gallery (id,profile_id,image_key,alt_text,title,description,sort_order) VALUES (?,?,?,?,?,?,?)`).bind(`starter:${profileId}:gallery:${i+1}`,profileId,url,'Imagen de ejemplo','Trabajo '+(i+1),'Imagen de ejemplo del rubro',i))
+    if (!Number(products?.n)) for (const [i,service] of starter.services.slice(0,3).entries()) statements.push(c.env.DB.prepare(`INSERT OR IGNORE INTO profile_products (id,profile_id,title,description,image_url,is_featured,sort_order) VALUES (?,?,?,?,?,0,?)`).bind(`starter:${profileId}:service:${i+1}`,profileId,service.title,service.description,serviceUrls[i],i))
+    await c.env.DB.batch(statements)
+    return c.json({ok:true,data:{profile_id:profileId,layout_id:'impacto'}})
+  }
 
   const quickIds = {
     call: `starter:${profileId}:quick:call`,

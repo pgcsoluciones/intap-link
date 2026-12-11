@@ -20,7 +20,7 @@ assert.match(scanStatus, /activation_mode: activationMode/)
 assert.match(scanStatus, /resumeOnboarding/)
 assert.match(publicResolver, /artifact\?\.activation_mode === 'team'/)
 assert.match(publicResolver, /\/public\/team\/code\/inspect-v2/)
-for (const step of ['Tus datos','Tu apariencia','Tu actividad']) assert.ok(onboarding.includes(step), 'Missing step: ' + step)
+for (const step of ['Cuéntanos sobre ti','Personaliza tu presentación','Muestra tus trabajos']) assert.ok(onboarding.includes(step), 'Missing step: ' + step)
 for (const route of ['/me/profile','/me/contact','/me/profile/free-appearance','/me/products','/profile/gallery/upload']) {
   assert.ok(onboarding.includes(route), 'Wizard does not save through existing API: ' + route)
 }

@@ -12,7 +12,7 @@ import KawvoProfileIdentity from '../shared/KawvoProfileIdentity'
 import { KAWVO_FREE_LEGACY_ROUTE, isKawvoShellPreviewHost, getKawvoShellReturn, type KawvoShellListState, type KawvoShellReturn, type KawvoShellTab } from './KawvoShellReturn'
 
 type Tab=KawvoShellTab
-type Profile={profile_id?:string|number|null;name?:string|null;slug?:string|null;is_published?:number;avatar_url?:string|null;hero_url?:string|null;templateData?:Record<string,unknown>;freeReadiness?:{ready?:boolean;missing?:string[];steps?:{identifier?:boolean;identity?:boolean;photo?:boolean;hero?:boolean;contact?:boolean;quick_actions?:boolean;portfolio?:boolean;services?:boolean}}}
+type Profile={profile_id?:string|number|null;name?:string|null;slug?:string|null;is_published?:number;avatar_url?:string|null;hero_url?:string|null;templateData?:Record<string,unknown>;freeReadiness?:{ready?:boolean;missing?:string[];recommendations?:{id:string;label:string}[];steps?:{identifier?:boolean;identity?:boolean;photo?:boolean;hero?:boolean;contact?:boolean;quick_actions?:boolean;portfolio?:boolean;services?:boolean}}}
 type Home={kind?:string;route?:string;public_route?:string|null;agenda_route?:string|null;multiple_profiles?:boolean}
 type Team={role?:'none'|'master'|'member';member?:{permissions?:string[]}}
 const allModules:(KawvoListItem&{path:string;permission?:string;ownerOnly?:boolean;excludeDemo?:boolean;requiresIdentity?:boolean})[]=[
@@ -142,7 +142,8 @@ export default function KawvoFreeShellPreview(){
   const identityConfirmed=profile.templateData?.free_identity_confirmed===true
   const name=String(profile.name||'').trim()
   const isRealAsset=(value:unknown)=>Boolean(value)&&!String(value).includes('/assets/free-starter/')
-  const baseReady=delegatedDemo||Boolean(identityConfirmed&&name&&name.toLowerCase()!=='tu nombre o negocio'&&String(profile.templateData?.role||'').trim()&&profile.freeReadiness?.steps?.identifier&&isRealAsset(profile.avatar_url)&&isRealAsset(profile.hero_url))
+  const physicalComplete=(profile.templateData?.physical_activation_onboarding as {status?:string}|undefined)?.status==='complete'
+  const baseReady=delegatedDemo||Boolean(identityConfirmed&&name&&name.toLowerCase()!=='tu nombre o negocio'&&String(profile.templateData?.role||'').trim()&&profile.freeReadiness?.steps?.identifier&&(physicalComplete?Boolean(profile.avatar_url&&profile.hero_url):isRealAsset(profile.avatar_url)&&isRealAsset(profile.hero_url)))
   // This shell is a navigation aid, never the source of authorization. Exact existing route guards still apply.
   const modules=allModules.filter(item=>item.id!=='reviews'||reviewsAvailable).filter(item=>item.id==='reviews'||!item.ownerOnly||!teamMember).filter(item=>!item.excludeDemo||!delegatedDemo).filter(item=>{
     if(item.id==='reviews'||!teamMember)return true
@@ -151,7 +152,7 @@ export default function KawvoFreeShellPreview(){
     if(item.id==='services'&&!permissions.has('design'))return false
     if(!item.permission)return true
     return item.permission==='contact' ? ['phone','email','whatsapp'].some(key=>permissions.has(key)) : permissions.has(item.permission)
-  }).map(item=>item.requiresIdentity&&!baseReady&&!teamMember?{...item,disabled:true,detail:'Completa primero los datos esenciales de tu presentación.'}:item)
+  }).map(item=>item.requiresIdentity&&!baseReady&&!physicalComplete&&!teamMember?{...item,disabled:true,detail:'Completa primero los datos esenciales de tu presentación.'}:item)
   const routeById=new Map(modules.filter(item=>!item.disabled).map(item=>[item.id,item.path]))
   const agendaRoute=typeof home?.agenda_route==='string'&&home.agenda_route.startsWith('/admin/free/agenda')?home.agenda_route:''
   const completion=profile.freeReadiness
@@ -241,6 +242,7 @@ export default function KawvoFreeShellPreview(){
           />}</div>
           {!delegatedDemo&&contactPending&&<button type="button" onClick={()=>go('contact')} className="mt-3 min-h-11 rounded-xl border border-cyan-200 px-4 text-sm font-bold text-cyan-900">Completar datos de contacto</button>}
         </div>
+        {!delegatedDemo&&!teamMember&&completion?.recommendations?.length ? <section className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="text-lg font-black">Te recomendamos completar con tus datos reales:</h2><p className="mt-1 text-sm text-slate-600">Estas recomendaciones no son requisitos adicionales de publicación.</p><ol className="mt-3 space-y-2">{completion.recommendations.map((item,i)=><li key={item.id+item.label}><button type="button" disabled={!routeById.has(item.id)} onClick={()=>go(item.id)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-left text-sm font-bold disabled:opacity-50">{i+1}. {item.label} <span aria-hidden="true">›</span></button></li>)}</ol></section>:null}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <button onClick={()=>{setReviewsProfileId('');setTab('profile')}} className={button}><KawvoActionContent name="edit" title="Editar perfil" detail="Información y contenido"/></button>
           {reviewsAvailable&&<button type="button" onClick={()=>{setReviewsProfileId(verifiedProfileId);setTab('profile')}} className={button}><KawvoActionContent name="reviews" title="Reseñas" detail="Google, QR y estadísticas"/></button>}

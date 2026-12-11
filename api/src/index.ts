@@ -1565,11 +1565,12 @@ type FreePublicationReadiness = {
     services: boolean
   }
   counts: { quick_actions: number; portfolio: number; services: number }
+  recommendations?: {id:string; label:string}[]
 }
 
 async function getFreePublicationReadiness(c: any, profileId: string): Promise<FreePublicationReadiness> {
   const [profileRow, contactRow, quickRow, galleryRow, servicesRow] = await Promise.all([
-    c.env.DB.prepare(`SELECT slug,name,avatar_url,hero_url,template_data FROM profiles WHERE id=? LIMIT 1`).bind(profileId).first(),
+    c.env.DB.prepare(`SELECT slug,name,bio,avatar_url,hero_url,template_data FROM profiles WHERE id=? LIMIT 1`).bind(profileId).first(),
     c.env.DB.prepare(`SELECT whatsapp,phone,email FROM profile_contact WHERE profile_id=? LIMIT 1`).bind(profileId).first(),
     c.env.DB.prepare(`SELECT COUNT(*) AS n FROM profile_social_links WHERE profile_id=? AND enabled=1 AND type IN ('call','instagram','location','email','tiktok')`).bind(profileId).first(),
     c.env.DB.prepare(`SELECT COUNT(*) AS n FROM profile_gallery WHERE profile_id=?`).bind(profileId).first(),
@@ -1601,8 +1602,24 @@ async function getFreePublicationReadiness(c: any, profileId: string): Promise<F
     ['photo','Agrega tu foto de perfil'],
     ['hero','Agrega tu portada'],
   ]
-  const missing=required.filter(([key])=>!steps[key]).map(([,label])=>label)
-  return { ready:missing.length===0, missing, steps, counts:{quick_actions:quickActions,portfolio,services} }
+  const physicalComplete=templateData.physical_activation_onboarding?.status==='complete'
+  const missing=required.filter(([key])=>!steps[key] && !(physicalComplete && ((key==='photo' && profile.avatar_url)||(key==='hero' && profile.hero_url)))).map(([,label])=>label)
+  const [realGallery,realServices,review,bank]=await Promise.all([
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM profile_gallery WHERE profile_id=? AND image_key NOT LIKE '%/assets/free-starter/%'").bind(profileId).first(),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM profile_products WHERE profile_id=? AND id NOT LIKE 'starter:%' AND trim(coalesce(title,''))<>''").bind(profileId).first(),
+    c.env.DB.prepare("SELECT enabled,google_review_url FROM profile_review_settings WHERE profile_id=?").bind(profileId).first().catch(()=>null),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM profile_bank_accounts WHERE profile_id=? AND is_active=1").bind(profileId).first().catch(()=>null),
+  ])
+  const checks=[
+    {id:'identity',label:'Foto o logo propio',done:steps.photo},
+    {id:'identity',label:'Portada propia',done:steps.hero},
+    {id:'identity',label:'Cuenta un poco sobre ti o tu trabajo',done:!!String(profile.bio||'').trim() && profile.bio!==templateData.free_starter_temporary_bio},
+    {id:'services',label:'Tus servicios o productos',done:Number(realServices?.n||0)>0},
+    {id:'portfolio',label:'Tus trabajos: '+Number(realGallery?.n||0)+'/5 fotos propias',done:Number(realGallery?.n||0)>=5},
+    {id:'reviews',label:'Reseñas de Google',done:Number(review?.enabled)===1 && !!review?.google_review_url},
+    {id:'bank',label:'Cuentas bancarias',done:Number(bank?.n||0)>0},
+  ]
+  return { ready:missing.length===0, missing, steps, counts:{quick_actions:quickActions,portfolio,services}, recommendations:checks.filter(item=>!item.done).map(({id,label})=>({id,label})) }
 }
 
 me.get('/', async (c) => {
@@ -3871,7 +3888,7 @@ app.get('/api/v1/public/profiles/:slug', async (c) => {
   const cleanFreeSchedule=(value:any)=>Array.isArray(value)?value.slice(0,7).map((item:any)=>({day:String(item?.day||'').trim().slice(0,40),hours:String(item?.hours||'').trim().slice(0,60)})).filter((item:any)=>item.day&&item.hours):[]
   const freeSchedule = publicTemplateData.free_schedule_configured===true
     ? cleanFreeSchedule(publicTemplateData.free_schedule)
-    : DEFAULT_FREE_SCHEDULE
+    : publicTemplateData.physical_activation_onboarding?.version===1 ? [] : DEFAULT_FREE_SCHEDULE
   const freeScheduleVisible = publicTemplateData.free_schedule_visible !== false
   const freeWhatsapp = String((rawContact as any)?.whatsapp || (rawContact as any)?.phone || (profile as any).whatsapp_number || '').replace(/\D/g,'')
   const freeExperience = isFreeProfile ? {
