@@ -25,6 +25,7 @@ function ReviewsTenantPanelForProfile({profileId,endpoint='/me/profile/reviews',
   const [days,setDays]=useState(30)
   const readPath=requestPath+(scopeQuery?'&':'?')+'days='+days
   const [enabled,setEnabled]=useState(false)
+  const [visibilityTouched,setVisibilityTouched]=useState(false)
   const [url,setUrl]=useState('')
   // null = manual; empty = search with no verified selection.
   const [searchDraft,setSearchDraft]=useState<string|null>(null)
@@ -42,7 +43,7 @@ function ReviewsTenantPanelForProfile({profileId,endpoint='/me/profile/reviews',
   const [expanded,setExpanded]=useState(!homeShortcut)
   useEffect(()=>{
     let live=true
-    setData(null);changeSearchDraft(null);setManualName('');setMessage('');setLoadError(false);setUnavailable(false)
+    setData(null);setVisibilityTouched(false);changeSearchDraft(null);setManualName('');setMessage('');setLoadError(false);setUnavailable(false)
     apiGet(readPath).then(r=>{
       if(!live)return
       if(!r?.ok){if(r?.error==='Reseñas no disponible temporalmente.')setLoadError(true);else setUnavailable(true);return}
@@ -52,7 +53,10 @@ function ReviewsTenantPanelForProfile({profileId,endpoint='/me/profile/reviews',
   },[readPath,changeSearchDraft])
   const effectiveName=(searchDraft===null?manualName:searchName).trim()
   const supportsBusinessName=typeof data?.googleReviewBusinessName==='string'
-  const dirty=Boolean(data&&(enabled!==data.enabled||(searchDraft===null?url:searchDraft)!==data.googleReviewUrl||searchDraft!==null||(supportsBusinessName&&effectiveName!==data.googleReviewBusinessName)))
+  const effectiveUrl=searchDraft===null?url:searchDraft
+  const autoEnabled=!visibilityTouched&&Boolean(data)&&!data?.googleReviewUrl&&Boolean(normalizeGoogleReviewUrl(effectiveUrl.trim()))
+  const effectiveEnabled=enabled||autoEnabled
+  const dirty=Boolean(data&&(effectiveEnabled!==data.enabled||(searchDraft===null?url:searchDraft)!==data.googleReviewUrl||searchDraft!==null||(supportsBusinessName&&effectiveName!==data.googleReviewBusinessName)))
   useEffect(()=>{onPendingChange?.(dirty,busy)},[dirty,busy,onPendingChange])
   useEffect(()=>()=>onPendingChange?.(false,false),[onPendingChange])
   if(loadError)return <p role="status" className="text-sm text-slate-600">Reseñas no está disponible temporalmente.</p>
@@ -62,17 +66,16 @@ function ReviewsTenantPanelForProfile({profileId,endpoint='/me/profile/reviews',
   const qrUrl=kitLinks?.reviews || (publication?publication.publicUrl+'?src=reviews-qr#resenas':data.publicUrl+'?src=reviews-qr#resenas')
   const published=publication?.published??data.published
   const canShare=data.enabled&&published&&Boolean((publication?.publicUrl??data.publicUrl)&&data.googleReviewUrl)
-  const effectiveUrl=searchDraft===null?url:searchDraft
   const canSave=searchDraft===null||Boolean(searchDraft&&(!supportsBusinessName||effectiveName))
   const save=async()=>{
     if(!canSave||busy)return
     setBusy(true);setMessage('')
     try{
-      const r=await apiPut(requestPath,{enabled,googleReviewUrl:effectiveUrl.trim(),...(supportsBusinessName?{googleReviewBusinessName:effectiveName}:{})})
+      const r=await apiPut(requestPath,{enabled:effectiveEnabled,googleReviewUrl:effectiveUrl.trim(),...(supportsBusinessName?{googleReviewBusinessName:effectiveName}:{})})
       if(!r?.ok){setMessage(r?.error||'No se pudo guardar.');return}
       const next=await apiGet(readPath)
       if(!next?.ok){setMessage('Guardado; vuelve a abrir el módulo para comprobarlo.');return}
-      setData(next.data);setEnabled(next.data.enabled);setUrl(next.data.googleReviewUrl);setManualName(next.data.googleReviewBusinessName??'');changeSearchDraft(null);setMessage('Configuración guardada.')
+      setVisibilityTouched(false);setData(next.data);setEnabled(next.data.enabled);setUrl(next.data.googleReviewUrl);setManualName(next.data.googleReviewBusinessName??'');changeSearchDraft(null);setMessage('Configuración guardada.')
     }catch{setMessage('No pudimos comprobar el guardado.')}finally{setBusy(false)}
   }
   const copy=async()=>{
@@ -83,7 +86,7 @@ function ReviewsTenantPanelForProfile({profileId,endpoint='/me/profile/reviews',
     <div className="flex items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-cyan-800"><FiStar className="h-5 w-5" aria-hidden="true"/></span><div className="min-w-0"><h2 className="text-base font-bold">Reseñas</h2><p className="text-xs text-slate-600">Invita a tus clientes a opinar en Google.</p></div></div>
     <div className="mt-4"><GoogleReviewLinkEditor key={requestPath+'|'+data.googleReviewUrl} path={path} scopeQuery={scopeQuery} value={url} onChange={changeManualUrl} searchDraft={searchDraft} onSearchDraftChange={changeSearchDraft} businessNameEnabled={supportsBusinessName} reviewBusinessName={searchDraft===null?manualName:searchName} onReviewBusinessNameChange={searchDraft===null?setManualName:setSearchName} capability={data.googleSearch} disabled={busy}/></div>
     <form className="mt-4 space-y-3" onSubmit={e=>{e.preventDefault();void save()}}>
-      <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)} disabled={busy}/> Mostrar sección de reseñas</label>
+      <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={effectiveEnabled} onChange={e=>{setVisibilityTouched(true);setEnabled(e.target.checked)}} disabled={busy}/> Mostrar sección de reseñas</label>
       {!canSave&&<p role="status" className="text-sm text-slate-600">Selecciona un establecimiento real y confirma su nombre para guardar, o vuelve al modo manual. Tu enlace guardado no se ha modificado.</p>}
       <button disabled={busy||!canSave} className="min-h-11 w-full rounded-xl bg-slate-900 px-3 font-bold text-white disabled:opacity-50">{busy?'Guardando…':'Guardar'}</button>
     </form>

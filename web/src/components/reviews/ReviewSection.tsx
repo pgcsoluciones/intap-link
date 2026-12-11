@@ -36,7 +36,7 @@ export default function ReviewSection({action, accent, onImpression, anchor='res
     observer.observe(node)
     return()=>{observer.disconnect();clean()}
   },[anchor])
-  const card=<section id={sectionActions?undefined:anchor} ref={section} aria-labelledby={anchor+'-title'} style={{scrollMarginTop:96,margin:sectionActions?'12px auto 4px':'20px auto',width:'100%',maxWidth:680,boxSizing:'border-box',border:'1px solid #e2e8f0',borderRadius:16,overflow:'hidden',background:'#fff',color:'#0f172a',textAlign:'center'}}>
+  const card=<section id={sectionActions?undefined:anchor} ref={section} aria-labelledby={anchor+'-title'} style={{scrollMarginTop:96,margin:sectionActions?'12px auto 4px':'20px auto',width:'100%',maxWidth:680,boxSizing:'border-box',border:'1px solid #e2e8f0',borderRadius:16,overflow:'hidden',background:'#eaf4ff',color:'#0f172a',textAlign:'center'}}>
     <div aria-hidden="true" style={{height:5,background:'linear-gradient(to right,#4285f4 0 25%,#34a853 25% 50%,#fbbc05 50% 75%,#ea4335 75% 100%)'}}/>
     <div style={{padding:'20px 16px'}}>
       {decorativeStars&&<div aria-hidden="true" style={{display:'flex',justifyContent:'center',gap:5,marginBottom:10}}>

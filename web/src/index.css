@@ -722,3 +722,11 @@
   .steps-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .final-cta-content { grid-template-columns:1.15fr .85fr; }
 }
+
+/* Public section deep links: no layout shift or permanent highlight on normal visits. */
+#bancos:target, #resenas:target {
+  outline: 2px solid #0891b2;
+  outline-offset: -2px;
+  border-radius: 16px;
+  scroll-margin-top: 96px;
+}
