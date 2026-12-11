@@ -21,6 +21,30 @@ export default function FreeRouteUx() {
   }, [location.pathname])
 
   useEffect(() => {
+    document.body.classList.toggle('kawvo-admin-readable', location.pathname.startsWith('/admin'))
+    return () => document.body.classList.remove('kawvo-admin-readable')
+  }, [location.pathname])
+
+  useEffect(() => {
+    const target = new URLSearchParams(location.search).get('edit_focus')
+    if (!target || !['photo','hero','bio','services','portfolio','bank'].includes(target)) return
+    let highlighted: HTMLElement | null = null
+    const reveal = () => {
+      const node = document.getElementById('edit-'+target)
+      if (!node || highlighted) return
+      highlighted = node
+      node.classList.add('kawvo-edit-target')
+      node.scrollIntoView({block:'start'})
+      observer.disconnect()
+    }
+    const observer = new MutationObserver(reveal)
+    observer.observe(document.getElementById('root') || document.body,{childList:true,subtree:true})
+    reveal()
+    const timeout = window.setTimeout(()=>observer.disconnect(),15000)
+    return () => {observer.disconnect();window.clearTimeout(timeout);highlighted?.classList.remove('kawvo-edit-target')}
+  }, [location.pathname,location.search])
+
+  useEffect(() => {
     const nextRoute = `${location.pathname}${location.search}`
     const currentRoute = sessionStorage.getItem(CURRENT_FREE_ROUTE_KEY) || ''
     if (currentRoute !== nextRoute) {

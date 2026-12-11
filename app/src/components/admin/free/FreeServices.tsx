@@ -312,7 +312,7 @@ export default function FreeServices() {
           <button type="button" disabled={savingSection} onClick={() => void saveSectionContent()} className="mt-3 w-full rounded-xl bg-cyan-600 px-3 py-2.5 text-xs font-black text-white disabled:opacity-40">{savingSection ? 'Guardando…' : 'Guardar presentación'}</button>
         </section>
 
-        <section className="mt-5 space-y-3">
+        <section id="edit-services" className="mt-5 space-y-3">
           {loading ? <div className="rounded-3xl bg-white p-5 text-sm text-slate-400">Cargando…</div> : items.map((item) => (
             <article key={item.id} className="overflow-hidden rounded-[22px] border border-slate-200 bg-white">
               {item.image_url ? <button type="button" disabled={saving} onClick={() => { setImageTargetId(item.id); imageInputRef.current?.click() }} className="relative block aspect-square w-full overflow-hidden bg-slate-100 disabled:opacity-50" aria-label="Cambiar imagen del servicio"><img src={item.image_url} alt={item.title} loading="lazy" decoding="async" className="h-full w-full object-cover" /><span className="absolute bottom-2 right-2 rounded-full bg-slate-950/80 px-3 py-1.5 text-[10px] font-black text-white">Toca para cambiar</span></button> : <button type="button" disabled={saving} onClick={() => { setImageTargetId(item.id); imageInputRef.current?.click() }} className="relative flex aspect-square w-full items-center justify-center bg-cyan-50 text-4xl text-cyan-700 disabled:opacity-50" aria-label="Agregar imagen al servicio">◇<span className="absolute bottom-2 right-2 rounded-full bg-slate-950/80 px-3 py-1.5 text-[10px] font-black text-white">Agregar imagen</span></button>}

@@ -153,7 +153,7 @@ export default function FreeOnboardingIdentity() {
     }
   }
 
-  if (loading) return <div className="min-h-screen bg-[#f7f9fc] flex items-center justify-center"><div className="loading-spinner" /></div>
+  if (loading) return <div className="min-h-screen bg-[#f7f9fc] flex items-center justify-center"><div role="status" className="text-center text-base text-slate-700"><div className="loading-spinner mx-auto mb-3" />Cargando tu información…</div></div>
 
   const webUrl = (import.meta.env.VITE_WEB_URL ?? 'https://intaprd.com').replace(/\/$/, '')
 
@@ -169,7 +169,7 @@ export default function FreeOnboardingIdentity() {
         {teamMember && <div className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm font-bold text-amber-900">Amarillo: editable · Gris: administrado por Team.</div>}
 
         <form onSubmit={handleSubmit} className="mt-6 rounded-[28px] border border-slate-200 bg-white p-5 shadow-[0_18px_55px_rgba(15,23,42,0.07)]">
-          <div className={`flex items-center gap-4 rounded-2xl p-3 ${teamMember && !canEditPhoto ? 'bg-slate-100' : 'bg-amber-50/50'}`}>
+          <div id="edit-photo" className={`flex items-center gap-4 rounded-2xl p-3 ${teamMember && !canEditPhoto ? 'bg-slate-100' : 'bg-amber-50/50'}`}>
             <div className="h-20 w-20 overflow-hidden rounded-full border border-slate-200 bg-slate-100">{avatarUrl ? <img src={avatarUrl} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full w-full items-center justify-center text-3xl text-slate-400">👤</div>}</div>
             <div className="flex-1">
               <p className="text-sm font-bold">Foto de perfil</p>
@@ -177,13 +177,13 @@ export default function FreeOnboardingIdentity() {
             </div>
           </div>
 
-          {!teamMember && <div className="mt-4 rounded-2xl bg-amber-50/50 p-3"><div className="flex items-center justify-between"><div><p className="text-sm font-bold">Portada</p><p className="mt-1 text-xs text-slate-500">Imagen principal de la plantilla Impacto.</p></div><button type="button" onClick={()=>heroFileRef.current?.click()} disabled={uploading||!profileId} className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-bold">{heroUrl?'Cambiar portada':'Subir portada'}</button></div><button type="button" onClick={()=>heroFileRef.current?.click()} className="mt-3 block aspect-video w-full overflow-hidden rounded-2xl border border-amber-200 bg-slate-100">{heroUrl?<img src={heroUrl} alt="Portada" className="h-full w-full object-cover"/>:<span className="grid h-full place-items-center text-sm font-bold text-slate-400">Agrega tu portada</span>}</button><input ref={heroFileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={chooseHero}/></div>}
+          {!teamMember && <div id="edit-hero" className="mt-4 rounded-2xl bg-amber-50/50 p-3"><div className="flex items-center justify-between"><div><p className="text-sm font-bold">Portada</p><p className="mt-1 text-xs text-slate-500">Imagen principal de la plantilla Impacto.</p></div><button type="button" onClick={()=>heroFileRef.current?.click()} disabled={uploading||!profileId} className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-bold">{heroUrl?'Cambiar portada':'Subir portada'}</button></div><button type="button" onClick={()=>heroFileRef.current?.click()} className="mt-3 block aspect-video w-full overflow-hidden rounded-2xl border border-amber-200 bg-slate-100">{heroUrl?<img src={heroUrl} alt="Portada" className="h-full w-full object-cover"/>:<span className="grid h-full place-items-center text-sm font-bold text-slate-400">Agrega tu portada</span>}</button><input ref={heroFileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={chooseHero}/></div>}
 
           <div className="mt-5 space-y-4">
             {!teamMember && <label className="block rounded-2xl bg-amber-50/60 p-3"><span className="text-sm font-bold">Usuario</span><div className="mt-2 flex items-center rounded-2xl border border-amber-200 bg-white px-4 focus-within:border-cyan-400"><span className="text-sm font-bold text-slate-400">/</span><input value={slug} disabled={delegatedDemo} onChange={(e) => setSlug(normalizeSlug(e.target.value))} maxLength={32} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="tuusuario" className="min-w-0 flex-1 bg-transparent px-1 py-3.5 text-base font-semibold outline-none disabled:text-slate-500" /></div>{slug && <span className="mt-2 block break-all text-xs font-semibold text-cyan-700">{webUrl}/{normalizeSlug(slug)}</span>}{delegatedDemo&&<span className="mt-2 block text-xs font-semibold text-slate-500">Usuario bloqueado después de la primera publicación.</span>}</label>}
             <label className="block rounded-2xl bg-amber-50/60 p-3"><span className="text-sm font-bold">Nombre</span><input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Tu nombre" className="mt-2 w-full rounded-2xl border border-amber-200 bg-white px-4 py-3.5 text-base font-semibold outline-none focus:border-cyan-400" /></label>
             <label className="block rounded-2xl bg-amber-50/60 p-3"><span className="text-sm font-bold">Cargo</span><input value={role} onChange={(e) => setRole(e.target.value)} maxLength={80} placeholder="Ej. Asesor de ventas" className="mt-2 w-full rounded-2xl border border-amber-200 bg-white px-4 py-3.5 text-base font-semibold outline-none focus:border-cyan-400" /></label>
-            <label className={`block rounded-2xl p-3 ${teamMember ? 'bg-slate-100' : 'bg-white'}`}><span className="text-sm font-bold">Sobre mí</span><textarea value={bio} onChange={(e) => setBio(e.target.value)} disabled={teamMember} maxLength={300} rows={4} className="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-base outline-none disabled:text-slate-400" />{teamMember && <span className="mt-1 block text-xs font-semibold text-slate-400">Información heredada del perfil master</span>}</label>
+            <label id="edit-bio" className={`block rounded-2xl p-3 ${teamMember ? 'bg-slate-100' : 'bg-white'}`}><span className="text-sm font-bold">Sobre mí</span><textarea value={bio} onChange={(e) => setBio(e.target.value)} disabled={teamMember} maxLength={300} rows={4} className="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-base outline-none disabled:text-slate-400" />{teamMember && <span className="mt-1 block text-xs font-semibold text-slate-400">Información heredada del perfil master</span>}</label>
           </div>
 
           {error && <p className="mt-4 rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-600">{error}</p>}

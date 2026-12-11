@@ -176,9 +176,16 @@ export default function KawvoFreeShellPreview(){
   const verifiedReturn=incomingReturn?.kawvoShellAccount===accountIdentity?incomingReturn:null
   const shellReturnState:KawvoShellReturn={kawvoShellReturn:true,kawvoShellTab:tab,kawvoShellAccount:accountIdentity}
   const go=(id:string,listState?:KawvoShellListState)=>{
-    if(id==='reviews'&&routeById.has(id)){setReviewsProfileId(verifiedProfileId);return}
+    if(id==='reviews'&&routeById.has(id)){setTab('profile');setReviewsProfileId(verifiedProfileId);return}
     const path=routeById.get(id)
     if(path)navigate(path,{state:{...shellReturnState,kawvoShellList:listState,kawvoShellItem:id}})
+  }
+  const recommendationTarget=(item:{id:string;label:string})=>item.id==='identity'?(item.label.startsWith('Foto')?'photo':item.label.startsWith('Portada')?'hero':'bio'):item.id
+  const recommendationHelp:Record<string,string>={photo:'Identifícate con tu propia foto o logo.',hero:'Presenta tu negocio con una imagen propia.',bio:'Cuenta quién eres y qué haces para generar confianza.',services:'Explica qué ofreces antes de que te contacten.',portfolio:'Muestra ejemplos reales de tus trabajos o productos.',reviews:'Facilita que tus clientes compartan su experiencia en Google.',bank:'Facilita las transferencias con tus datos bancarios.'}
+  const openRecommendation=(item:{id:string;label:string})=>{
+    if(item.id==='reviews'){go('reviews');return}
+    const path=routeById.get(item.id)
+    if(path)navigate(path+(path.includes('?')?'&':'?')+'edit_focus='+recommendationTarget(item),{state:{...shellReturnState,kawvoShellItem:item.id}})
   }
   const openAgenda=()=>{if(agendaRoute)navigate(agendaRoute,{state:shellReturnState})}
   const nextAction=()=>{
@@ -242,7 +249,7 @@ export default function KawvoFreeShellPreview(){
           />}</div>
           {!delegatedDemo&&contactPending&&<button type="button" onClick={()=>go('contact')} className="mt-3 min-h-11 rounded-xl border border-cyan-200 px-4 text-sm font-bold text-cyan-900">Completar datos de contacto</button>}
         </div>
-        {!delegatedDemo&&!teamMember&&completion?.recommendations?.length ? <section className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="text-lg font-black">Te recomendamos completar con tus datos reales:</h2><p className="mt-1 text-sm text-slate-600">Estas recomendaciones no son requisitos adicionales de publicación.</p><ol className="mt-3 space-y-2">{completion.recommendations.map((item,i)=><li key={item.id+item.label}><button type="button" disabled={!routeById.has(item.id)} onClick={()=>go(item.id)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-left text-sm font-bold disabled:opacity-50">{i+1}. {item.label} <span aria-hidden="true">›</span></button></li>)}</ol></section>:null}
+        {!delegatedDemo&&!teamMember&&completion?.recommendations?.length ? <section className="rounded-3xl border border-slate-200 bg-white p-5"><h2 className="text-lg font-black">Te recomendamos completar con tus datos reales:</h2><p className="mt-1 text-sm text-slate-600">Estas recomendaciones no son requisitos adicionales de publicación.</p><ol className="mt-3 space-y-2">{completion.recommendations.map((item,i)=><li key={item.id+item.label}><button type="button" disabled={!routeById.has(item.id)} onClick={()=>openRecommendation(item)} className="w-full rounded-xl border border-slate-200 px-4 py-3 text-left text-base font-bold disabled:opacity-50">{i+1}. {item.label}<span className="mt-1 block text-sm font-normal text-slate-600">{recommendationHelp[recommendationTarget(item)]}</span><span className="mt-2 block text-sm text-cyan-800">{routeById.has(item.id)?'Completar información ›':'No disponible por ahora'}</span></button></li>)}</ol></section>:null}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <button onClick={()=>{setReviewsProfileId('');setTab('profile')}} className={button}><KawvoActionContent name="edit" title="Editar perfil" detail="Información y contenido"/></button>
           {reviewsAvailable&&<button type="button" onClick={()=>{setReviewsProfileId(verifiedProfileId);setTab('profile')}} className={button}><KawvoActionContent name="reviews" title="Reseñas" detail="Google, QR y estadísticas"/></button>}
@@ -254,7 +261,7 @@ export default function KawvoFreeShellPreview(){
         </div>
         {shareMessage&&<p role="status" aria-live="polite" className="rounded-xl bg-cyan-50 px-3 py-2 text-xs text-cyan-950">{shareMessage}</p>}
       </>}
-      {tab==='profile'&&reviewsOpen&&<><button type="button" className={button} onClick={()=>setReviewsProfileId('')}><KawvoAdminIcon name="back"/> Volver a Mi perfil</button><ReviewsTenantPanel key={verifiedProfileId} profileId={verifiedProfileId} showAccessStatus/></>}
+      {tab==='profile'&&reviewsOpen&&<><button type="button" className={button} onClick={()=>setReviewsProfileId('')}><KawvoAdminIcon name="back"/> Volver a Mi perfil</button><div ref={node=>{if(node)node.scrollIntoView({block:'start'})}} className="scroll-mt-20"><ReviewsTenantPanel key={verifiedProfileId} profileId={verifiedProfileId} showAccessStatus/></div></>}
       {tab==='profile'&&!reviewsOpen&&<><h1 className="text-2xl font-black">Mi perfil</h1><p className="text-sm text-slate-600">Encuentra un módulo sin recorrer toda la pantalla.</p><KawvoPagedList items={modules.filter(item=>!['Cuenta','Herramientas'].includes(item.group||''))} onOpen={go} paginated={false} initialState={verifiedReturn?.kawvoShellTab==='profile'?verifiedReturn.kawvoShellList:undefined} focusItemId={verifiedReturn?.kawvoShellTab==='profile'?verifiedReturn.kawvoShellItem:undefined} title="Secciones del perfil"/></>}
       {tab==='agenda'&&<><h1 className="text-2xl font-black">Agenda</h1>{agendaRoute?<><button type="button" onClick={openAgenda} className="flex min-h-12 w-full items-center justify-between gap-3 rounded-2xl border border-cyan-200 bg-white px-4 py-3 text-left text-sm font-bold text-cyan-900"><KawvoActionContent name="agenda" title="Configurar agenda" detail="Horarios, disponibilidad y motivos"/></button><FreeAgendaSummary key={verifiedProfileId||accountIdentity} profileId={verifiedProfileId} onViewAll={()=>navigate('/admin/free/agenda?section=requests',{state:shellReturnState})}/></>:<p className="rounded-2xl border bg-white p-4 text-sm text-slate-600">La Agenda no está habilitada para esta cuenta.</p>}</>}
       {tab==='more'&&<><h1 className="text-2xl font-black">Más opciones</h1><KawvoPagedList items={modules.filter(item=>['Cuenta','Herramientas'].includes(item.group||''))} onOpen={go} pageSize={5} initialState={verifiedReturn?.kawvoShellTab==='more'?verifiedReturn.kawvoShellList:undefined} focusItemId={verifiedReturn?.kawvoShellTab==='more'?verifiedReturn.kawvoShellItem:undefined} title="Cuenta y herramientas"/><div className="md:hidden"><FreeShellSessionExit/></div></>}

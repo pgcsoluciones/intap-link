@@ -256,7 +256,7 @@ export default function FreeBankAccounts() {
   }
 
   if (loading) {
-    return <main className="min-h-screen bg-[#f7f9fc] grid place-items-center"><div className="loading-spinner" /></main>
+    return <main className="min-h-screen bg-[#f7f9fc] grid place-items-center"><div role="status" className="text-center text-base text-slate-700"><div className="loading-spinner mx-auto mb-3" />Cargando tu información…</div></main>
   }
 
   if (!access.allowed) {
@@ -294,29 +294,10 @@ export default function FreeBankAccounts() {
           </div>
         </div>
 
-        <section className="mt-5 flex items-center justify-between gap-4 rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm">
-          <div><p className="text-base font-black">Mostrar en mi perfil</p><p className="mt-1 text-sm font-medium text-slate-500">Puedes ocultar toda la sección sin borrar tus cuentas.</p></div>
-          <button type="button" onClick={() => void toggleSection()} disabled={saving} aria-pressed={enabled} className={`relative h-8 w-14 shrink-0 rounded-full transition ${enabled ? 'bg-cyan-600' : 'bg-slate-200'}`}><span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition ${enabled ? 'left-7' : 'left-1'}`} /></button>
-        </section>
-
         {message && <p className={`mt-4 rounded-2xl border px-4 py-3 text-sm font-black shadow-sm ${message.startsWith('✓') ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>{message}</p>}
 
-          {bankUrl && (
-            <section className="mt-5 rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 className="text-lg font-black">Enlace permanente BK</h2>
-              <p className="mt-2 text-sm text-slate-600">Comparte tus cuentas bancarias sin cambiar el QR cuando edites tu presentación.</p>
-              {(!enabled || accounts.length===0) && <p className="mt-2 text-sm text-amber-800">Puedes descargar tu QR ahora. Para mostrar tus cuentas a los visitantes, agrega una cuenta y activa la sección.</p>}
-              <input readOnly value={bankUrl} className="mt-3 w-full min-w-0 rounded-xl border p-3 text-sm"/>
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                <button type="button" onClick={()=>void copyBankLink()} className="rounded-xl border p-3 text-sm font-bold">Copiar enlace</button>
-                <button type="button" disabled={bankQr.qrBusy} onClick={()=>void bankQr.previewQr()} className="rounded-xl bg-slate-950 p-3 text-sm font-bold text-white">Descargar QR BK</button>
-              </div>
-              {bankQr.qrModal}
-            </section>
-          )}
-
         {(accounts.length < maxAccounts || editingId) && (
-          <section className="mt-5 rounded-[26px] border border-slate-200 bg-white p-5 shadow-sm">
+          <section id="edit-bank" className="mt-5 rounded-[26px] border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-black uppercase tracking-[0.12em] text-cyan-700">{editingId ? 'Editar cuenta' : 'Agregar cuenta'}</p><h2 className="mt-1 text-xl font-black">{editingId ? 'Actualiza los datos' : `${remaining} ${remaining === 1 ? 'espacio disponible' : 'espacios disponibles'}`}</h2></div>{editingId && <button type="button" onClick={resetForm} className="rounded-xl bg-slate-100 px-3 py-2 text-xs font-black text-slate-600">Cancelar</button>}</div>
 
             {missingFields.length > 0 && (
@@ -354,6 +335,25 @@ export default function FreeBankAccounts() {
           ))}
           {accounts.length === 0 && <div className="rounded-[24px] border border-dashed border-slate-300 bg-white p-8 text-center"><p className="text-base font-black text-slate-700">Todavía no has agregado cuentas</p><p className="mt-2 text-sm text-slate-500">Cuando agregues una, aparecerá aquí y en tu perfil si la sección está activa.</p></div>}
         </section>
+        <section className="mt-5 flex items-center justify-between gap-4 rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm">
+          <div><p className="text-base font-black">Mostrar en mi perfil</p><p className="mt-1 text-sm font-medium text-slate-500">Puedes ocultar toda la sección sin borrar tus cuentas.</p></div>
+          <button type="button" onClick={() => void toggleSection()} disabled={saving} aria-pressed={enabled} className={`relative h-8 w-14 shrink-0 rounded-full transition ${enabled ? 'bg-cyan-600' : 'bg-slate-200'}`}><span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition ${enabled ? 'left-7' : 'left-1'}`} /></button>
+        </section>
+
+          {bankUrl && (
+            <section className="mt-5 rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="text-lg font-black">Enlace permanente BK</h2>
+              <p className="mt-2 text-sm text-slate-600">Comparte tus cuentas bancarias sin cambiar el QR cuando edites tu presentación.</p>
+              {(!enabled || accounts.length===0) && <p className="mt-2 text-sm text-amber-800">Puedes descargar tu QR ahora. Para mostrar tus cuentas a los visitantes, agrega una cuenta y activa la sección.</p>}
+              <input readOnly value={bankUrl} className="mt-3 w-full min-w-0 rounded-xl border p-3 text-sm"/>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <button type="button" onClick={()=>void copyBankLink()} className="rounded-xl border p-3 text-sm font-bold">Copiar enlace</button>
+                <button type="button" disabled={bankQr.qrBusy} onClick={()=>void bankQr.previewQr()} className="rounded-xl bg-slate-950 p-3 text-sm font-bold text-white">Descargar QR BK</button>
+              </div>
+              {bankQr.qrModal}
+            </section>
+          )}
+
         <div className="mt-6"><FreeBackButton onClick={() => navigate('/admin/free')} /></div>
       </section>
     </main>

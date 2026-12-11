@@ -294,7 +294,7 @@ export default function AdminGuard({ children, requireProfile = true, planScope 
   if (!ready) {
     return (
       <div className="min-h-screen bg-[#f7f9fc] flex items-center justify-center">
-        <div className="loading-spinner" />
+        <div role="status" className="text-center text-base text-slate-700"><div className="loading-spinner mx-auto mb-3" />Cargando tu información…</div>
       </div>
     )
   }
