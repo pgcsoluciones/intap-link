@@ -1607,6 +1607,14 @@ async function getFreePublicationReadiness(c: any, profileId: string): Promise<F
 
 me.get('/', async (c) => {
   const userId = c.get('userId') as string
+  const user = await c.env.DB.prepare(
+    'SELECT email FROM users WHERE id=?'
+  ).bind(userId).first()
+  const isMulti = String((user as any)?.email || '')
+    .trim().toLowerCase() === 'intapcard@gmail.com'
+  const selectedProfile = isMulti
+    ? await resolveClassicEditorProfile(c,userId)
+    : null
   const row = await c.env.DB.prepare(
     `SELECT u.id, u.email, p.id as profile_id, p.slug, p.name, p.bio,
             p.avatar_url, p.category, p.subcategory, p.is_published, p.theme_id,
@@ -1616,8 +1624,9 @@ me.get('/', async (c) => {
             p.template_id, p.template_data, p.plan_id
      FROM users u
      LEFT JOIN profiles p ON p.user_id = u.id
+       AND (? = 0 OR p.id = ?)
      WHERE u.id = ? LIMIT 1`
-  ).bind(userId).first()
+  ).bind(isMulti ? 1 : 0, selectedProfile?.id || null, userId).first()
   if (!row) return c.json({ ok: false, error: 'User not found' }, 404)
 
   const r = row as any
