@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiGet, apiPost, apiPut, apiPatch, apiUpload } from '../../../../lib/api'
 import { optimizeImageBlobForUpload } from '../../../../lib/imageUploadOptimization'
 import ImageCropModal from '../../ImageCropModal'
 import FreeLocation from '../FreeLocation'
-import FreeQuickActions, { type FreeQuickActionsHandle } from '../FreeQuickActions'
+import { normalizeInstagram } from '../FreeQuickActions'
 import { normalizePhone } from './FreeOnboardingContact'
 import { FREE_PROFILE_CATEGORIES } from '../../../../../../shared/free-profile-starter-content'
 import { resolveFreeSubcategories } from '../../../../../../shared/free-profile-subcategories'
@@ -47,7 +47,7 @@ export default function FreeActivationOnboarding() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [profile, setProfile] = useState<ProfileRow>({})
-  const quickActions = useRef<FreeQuickActionsHandle>(null)
+  const [instagram, setInstagram] = useState('')
   const [location, setLocation] = useState({ address: '', mapUrl: '', selected: false })
   const onLocationChange = useCallback((value: { address: string; mapUrl: string; selected: boolean }) => setLocation(value), [])
   const [crop, setCrop] = useState<{ file: File; kind: 'avatar' | 'hero' | 'portfolio' } | null>(null)
@@ -73,7 +73,8 @@ export default function FreeActivationOnboarding() {
       apiGet('/me').catch(() => ({ ok: false })),
       apiGet('/me/contact').catch(() => ({ ok: false })),
       apiGet('/me/products').catch(() => ({ ok: false })),
-    ]).then(([me, contactResult, productsResult]: any[]) => {
+      apiGet('/me/free/quick-actions').catch(() => ({ ok: false })),
+    ]).then(([me, contactResult, productsResult, actionsResult]: any[]) => {
       if (!active) return
       if (!me?.ok || !me.data?.profile_id) {
         setError('No encontramos un perfil independiente para continuar. Vuelve a escanear tu producto o inicia sesión con la cuenta vinculada.')
@@ -87,6 +88,14 @@ export default function FreeActivationOnboarding() {
       const td = asObject(data.templateData)
       const flow = asObject(td.physical_activation_onboarding)
       setProfile(data)
+      if (actionsResult?.ok) {
+        const actions = actionsResult.data || {}
+        const stored = actions.values?.instagram ||
+          actions.selected?.find((item: any) => item.type === 'instagram')?.url || ''
+        if (stored && !/instagram[.]com[/]intaprd[/]?$/i.test(stored)) {
+          setInstagram(String(stored))
+        }
+      }
       setName(String(data.name || ''))
       setRole(String(td.role || td.title || ''))
       setCategory(String(data.category || ''))
@@ -131,6 +140,11 @@ export default function FreeActivationOnboarding() {
   const saveStepOne = async () => {
     if (busy) return
     const cleanName = name.trim()
+    const cleanInstagram = instagram.trim() ? normalizeInstagram(instagram) : ''
+    if (instagram.trim() && !cleanInstagram) {
+      setError('Revisa tu usuario de Instagram.')
+      return
+    }
     if (!cleanName) { setError('Escribe tu nombre o el nombre de tu negocio.'); return }
     const cleanPhone = phone.trim() ? normalizePhone(phone) : ''
     const cleanWhatsapp = whatsapp.trim() ? normalizePhone(whatsapp) : ''
@@ -154,7 +168,29 @@ export default function FreeActivationOnboarding() {
         const contactResult: any = await apiPut('/me/contact', contactBody)
         if (!contactResult?.ok) throw new Error(contactResult?.error || 'No pudimos guardar tus datos de contacto.')
       }
-      if (!quickActions.current || !await quickActions.current.save()) throw new Error('Revisa los botones de contacto antes de continuar.')
+      const items = [
+        ...(cleanPhone ? [{ type: 'call', url: 'tel:' + cleanPhone }] : []),
+        ...(cleanInstagram ? [{ type: 'instagram', url: cleanInstagram }] : []),
+        ...(location.selected && location.mapUrl ? [{ type: 'location', url: location.mapUrl }] : []),
+      ]
+      if (items.length) {
+        const current: any = await apiGet('/me/free/quick-actions')
+        if (!current?.ok) throw new Error('No pudimos verificar tus accesos de contacto.')
+        const existing: Array<{ type: string; url: string }> =
+          current.data?.confirmed === true
+            ? (current.data?.selected || [])
+            : []
+        const merged = existing.map(item =>
+          items.find(next => next.type === item.type) || item
+        )
+        for (const item of items) {
+          if (merged.length < 3 && !merged.some(saved => saved.type === item.type)) {
+            merged.push(item)
+          }
+        }
+        const actionsResult: any = await apiPut('/me/free/quick-actions', { items: merged })
+        if (!actionsResult?.ok) throw new Error(actionsResult?.error || 'No pudimos guardar los accesos de contacto.')
+      }
       await saveProgress(2)
       setStep(2)
     } catch (cause: any) {
@@ -255,8 +291,10 @@ export default function FreeActivationOnboarding() {
             <label className={label}>Teléfono <span className="font-medium text-slate-500">(opcional)</span><input className={field} value={phone} inputMode="tel" autoComplete="tel" onChange={event => setPhone(event.target.value)} placeholder="809 000 0000" /></label>
             <label className={label}>WhatsApp <span className="font-medium text-slate-500">(opcional)</span><input className={field} value={whatsapp} inputMode="tel" onChange={event => setWhatsapp(event.target.value)} placeholder="809 000 0000" /></label>
           </div>
+          <label className={label}>Instagram <span className="font-medium text-slate-500">(opcional)</span>
+            <input className={field} value={instagram} onChange={event => setInstagram(event.target.value)} placeholder="@usuario" />
+          </label>
           <FreeLocation embedded onSelectionChange={onLocationChange} />
-          <FreeQuickActions embedded ref={quickActions} selectedMapUrl={location.selected ? location.mapUrl : ''} />
           <button type="button" onClick={saveStepOne} disabled={busy} className="w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-extrabold text-white disabled:opacity-50">{busy ? 'Guardando…' : 'Continuar'}</button>
         </div>}
 

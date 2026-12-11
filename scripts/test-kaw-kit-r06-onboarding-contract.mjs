@@ -24,7 +24,14 @@ for (const step of ['Tus datos','Tu apariencia','Tu actividad']) assert.ok(onboa
 for (const route of ['/me/profile','/me/contact','/me/profile/free-appearance','/me/products','/profile/gallery/upload']) {
   assert.ok(onboarding.includes(route), 'Wizard does not save through existing API: ' + route)
 }
-assert.ok(onboarding.includes('<FreeQuickActions embedded') && quickActions.includes('/me/free/quick-actions'), 'Wizard must use the panel contact actions API')
+assert.ok(!onboarding.includes('<FreeQuickActions embedded'), 'Wizard must not embed the full contact actions panel')
+assert.ok(onboarding.includes("apiPut('/me/free/quick-actions'"), 'Wizard must save through existing contact actions API')
+assert.ok(onboarding.includes('normalizeInstagram'), 'Instagram must be normalized')
+assert.ok(onboarding.includes('normalizePhone'), 'Phone and WhatsApp must be normalized')
+assert.ok(onboarding.includes('<FreeLocation embedded'), 'Wizard must retain location search')
+assert.ok(onboarding.includes('merged.length < 3'), 'Wizard must respect Free contact action limit')
+assert.ok(onboarding.includes('current.data?.confirmed === true'), 'Wizard must preserve confirmed contact actions')
+assert.ok(quickActions.includes('/me/free/quick-actions'), 'Existing contact panel must retain its API')
 assert.match(onboarding, /status: 'complete'/)
 assert.doesNotMatch(onboarding, /is_published:\s*true/)
 assert.match(onboarding, /navigate\('\/admin\/free'/)

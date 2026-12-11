@@ -29,7 +29,7 @@ function normalizePhoneUri(raw: string) {
   return digits.length >= 7 && digits.length <= 15 ? `tel:${digits}` : ''
 }
 
-function normalizeInstagram(raw: string) {
+export function normalizeInstagram(raw: string) {
   let value = raw.trim()
   if (!value) return ''
   value = value.replace(/^https?:\/\/(www\.)?instagram\.com\//i, '')

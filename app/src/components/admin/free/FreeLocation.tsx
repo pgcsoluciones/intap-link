@@ -153,15 +153,15 @@ export default function FreeLocation({ embedded = false, onSelectionChange }: { 
   }
 
   return (
-    <main className="min-h-screen bg-[#f7f9fc] font-['Inter'] text-slate-950">
-      <div className="mx-auto w-full max-w-[470px] px-5 pb-24 pt-5">
+    <main className={`${embedded ? "" : "min-h-screen bg-[#f7f9fc]"} font-['Inter'] text-slate-950`}>
+      <div className={embedded ? "w-full" : "mx-auto w-full max-w-[470px] px-5 pb-24 pt-5"}>
         {!embedded && <FreeBackButton onClick={() => navigate('/admin/free')} />}
 
-        <p className="text-[11px] font-black uppercase tracking-[0.18em] text-cyan-600">Plan Gratis</p>
-        <h1 className="mt-1 text-2xl font-black tracking-[-0.04em]">Ubicación</h1>
-        <p className="mt-2 text-sm leading-6 text-slate-500">
+        {!embedded && <p className="text-[11px] font-black uppercase tracking-[0.18em] text-cyan-600">Plan Gratis</p>}
+        <h1 className={embedded ? "text-sm font-bold" : "mt-1 text-2xl font-black tracking-[-0.04em]"}>Ubicación {embedded && "(opcional)"}</h1>
+        {!embedded && <p className="mt-2 text-sm leading-6 text-slate-500">
           Encuentra tu negocio o dirección sin salir del panel, confirma el punto en el mapa y guárdalo en tu perfil.
-        </p>
+        </p>}
 
         <form onSubmit={embedded ? event => event.preventDefault() : save} className="mt-5 rounded-[26px] border border-slate-200 bg-white p-5 shadow-[0_12px_35px_rgba(15,23,42,.05)]">
           <label className="text-xs font-black text-slate-600">Nombre del negocio o dirección</label>
