@@ -352,28 +352,61 @@ app.post('/api/v1/me/kawmed/claim',requireUser,async(c:any)=>{
     if(Number((access as any).program_enabled)!==1)return c.json({ok:false,error:'El programa patrocinado de este código está pausado.'},409)
     if(Number((access as any).sponsor_active)!==1)return c.json({ok:false,error:'El patrocinador de este código no está activo.'},409)
   }
-  const user=await c.env.DB.prepare('SELECT email FROM users WHERE id=? LIMIT 1').bind(userId).first()
-  const email=String((user as any)?.email||'').trim().toLowerCase()
-  let profile=checkEmail===SPONSORED_MULTIPROFILE_AUTHORIZED_EMAIL?null:await c.env.DB.prepare('SELECT id,slug FROM medical_profiles WHERE user_id=? ORDER BY created_at ASC LIMIT 1').bind(userId).first()
-  let profileId=String((profile as any)?.id||''),profileSlug=String((profile as any)?.slug||''),created=false
-  if(!profileId){
-    profileId=crypto.randomUUID();profileSlug=await uniqueMedicalSlug(c,email||'medico')
-    await c.env.DB.prepare(`INSERT INTO medical_profiles(id,user_id,slug,name,specialty,email,status,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,'draft',datetime('now'),datetime('now'))`).bind(profileId,userId,profileSlug,email?email.split('@')[0]:'Médico','Medicina',email).run()
-    created=true
-  }
-  const claim=await c.env.DB.prepare("UPDATE medical_access_codes SET status='claimed',claimed_by_user_id=?,medical_profile_id=?,claimed_at=datetime('now'),updated_at=datetime('now') WHERE code=? AND status='available'").bind(userId,profileId,code).run()
-  if(Number((claim as any)?.meta?.changes||0)!==1){
-    if(created)await c.env.DB.prepare('DELETE FROM medical_profiles WHERE id=? AND user_id=? AND status=\'draft\'').bind(profileId,userId).run().catch(()=>undefined)
-    return c.json({ok:false,error:'Este código MED acaba de ser utilizado por otra cuenta.'},409)
-  }
+  const email=checkEmail
+  const special=checkEmail===SPONSORED_MULTIPROFILE_AUTHORIZED_EMAIL
+  const profile=checkEmail===SPONSORED_MULTIPROFILE_AUTHORIZED_EMAIL?null:await c.env.DB.prepare('SELECT id,slug FROM medical_profiles WHERE user_id=? ORDER BY created_at ASC LIMIT 1').bind(userId).first()
+  const created=!profile
+  const profileId=profile?String((profile as any).id):crypto.randomUUID()
+  const profileSlug=profile?String((profile as any).slug||''):await uniqueMedicalSlug(c,email||'medico')
+  const programId=String((access as any).program_id||'')
   const sponsorId=String((access as any).sponsor_id||'')
+
+  // Revalidate inside the D1 batch. A failed assertion aborts the whole batch,
+  // including profile creation, code consumption, and sponsor assignment.
+  const statements:any[]=[c.env.DB.prepare(`SELECT CASE WHEN
+    EXISTS(SELECT 1 FROM users WHERE id=? AND lower(trim(email))=?)
+    AND EXISTS(SELECT 1 FROM medical_access_codes mac
+      LEFT JOIN medical_sponsor_programs p ON p.id=mac.program_id
+      LEFT JOIN sponsor_tenants st ON st.id=p.sponsor_id
+      WHERE mac.code=? AND mac.status='available' AND COALESCE(mac.program_id,'')=?
+        AND (?='' OR (p.enabled=1 AND st.is_active=1 AND p.sponsor_id=?)))
+    AND (?=1 OR (NOT EXISTS(SELECT 1 FROM profiles WHERE user_id=?)
+      AND NOT EXISTS(SELECT 1 FROM sponsored_profiles WHERE user_id=?)
+      AND NOT EXISTS(SELECT 1 FROM medical_access_codes WHERE claimed_by_user_id=? AND status='claimed')))
+    AND (?=1 OR EXISTS(SELECT 1 FROM medical_profiles WHERE id=? AND user_id=?))
+    AND (?=0 OR ?=1 OR NOT EXISTS(SELECT 1 FROM medical_profiles WHERE user_id=?))
+    THEN 1 ELSE json('KAWMED_ATOMIC_CONFLICT') END`).bind(
+      userId,email,code,programId,programId,sponsorId,special?1:0,userId,userId,userId,
+      created?1:0,profileId,userId,created?1:0,special?1:0,userId
+    )]
+  if(created){
+    statements.push(c.env.DB.prepare(`INSERT INTO medical_profiles(id,user_id,slug,name,specialty,email,status,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,'draft',datetime('now'),datetime('now'))`).bind(profileId,userId,profileSlug,email?email.split('@')[0]:'Médico','Medicina',email))
+  }
+  statements.push(c.env.DB.prepare("UPDATE medical_access_codes SET status='claimed',claimed_by_user_id=?,medical_profile_id=?,claimed_at=datetime('now'),updated_at=datetime('now') WHERE code=? AND status='available'").bind(userId,profileId,code))
+  statements.push(c.env.DB.prepare(`SELECT CASE WHEN EXISTS(
+    SELECT 1 FROM medical_access_codes WHERE code=? AND status='claimed'
+      AND claimed_by_user_id=? AND medical_profile_id=?
+  ) THEN 1 ELSE json('KAWMED_ATOMIC_POSTCONDITION') END`).bind(code,userId,profileId))
   if(sponsorId){
-    await c.env.DB.prepare(`INSERT INTO medical_profile_sponsors(medical_profile_id,sponsor_id,program_id,vademecum_url,vademecum_label,enabled,updated_at)
+    statements.push(c.env.DB.prepare(`INSERT INTO medical_profile_sponsors(medical_profile_id,sponsor_id,program_id,vademecum_url,vademecum_label,enabled,updated_at)
       VALUES(?,?,?,?,?,1,datetime('now'))
       ON CONFLICT(medical_profile_id) DO UPDATE SET sponsor_id=excluded.sponsor_id,program_id=excluded.program_id,vademecum_url=excluded.vademecum_url,vademecum_label=excluded.vademecum_label,enabled=1,updated_at=datetime('now')`).bind(
-        profileId,sponsorId,String((access as any).program_id||''),String((access as any).vademecum_url||''),String((access as any).vademecum_label||'Ver vademécum')
-      ).run()
+        profileId,sponsorId,programId,String((access as any).vademecum_url||''),String((access as any).vademecum_label||'Ver vademécum')
+    ))
+  }
+  try{
+    const results=await c.env.DB.batch(statements)
+    const claimResult=results[created?2:1]
+    if(Number((claimResult as any)?.meta?.changes||0)!==1){
+      // The assertion and update are in one transaction; this is an invariant
+      // violation and should never be treated as a successful activation.
+      console.error('[kawmed/claim] atomic update reported unexpected row count')
+      return c.json({ok:false,error:'No pudimos confirmar la activación. Verifica el estado del código antes de reintentar.',code:'kawmed_claim_unconfirmed'},409)
+    }
+  }catch(error){
+    console.error('[kawmed/claim] atomic batch rejected',error)
+    return c.json({ok:false,error:'La cuenta o el código cambiaron durante la activación. Vuelve a verificar; no se completó la operación.',code:'kawmed_atomic_conflict'},409)
   }
   if(checkEmail===SPONSORED_MULTIPROFILE_AUTHORIZED_EMAIL)setMedicalContextCookie(c,profileId)
   return c.json({ok:true,data:{medical_profile_id:profileId,slug:profileSlug,sponsored:Boolean(sponsorId),next_url:'/admin/medical'}},201)

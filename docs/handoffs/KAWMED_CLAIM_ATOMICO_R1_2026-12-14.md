@@ -1,0 +1,7 @@
+# KawMed: claim atómico R1
+
+Base `41216b0bf60ce327d6893ee61c7db24bf3289c0a`. El claim individual MED antes creaba el perfil, reclamaba el código y vinculaba el patrocinio en escrituras separadas. Este lote ejecuta una revalidación, la creación o reutilización de perfil, el reclamo, su poscondición y la vinculación de patrocinio dentro de un único `DB.batch`. Si cambian la identidad, las modalidades, el código o la autorización del programa, el lote aborta. La excepción existente `intapcard@gmail.com` mantiene múltiples perfiles médicos. El flujo Team no se modifica.
+
+Pruebas: `test-r06-kawmed-atomic.mjs` ejecuta el Worker con SQLite sintético: normal, perfil médico previo, programa, Intapcard con y sin perfil previo, carreras Free, patrocinado, médico, código y programa y fallo de escritura de patrocinio. Contratos de onboarding, selección Intapcard, integración médica y aislamiento; TypeScript y Wrangler dry-run. Fixtures y mocks no prueban D1 remoto, proveedor de correo ni sesiones reales. No hay migración ni operación remota.
+
+Limitaciones: alcance exclusivo del endpoint de claim individual `/api/v1/me/kawmed/claim`; no certifica el flujo Master ni unicidad global entre todas las rutas o cuentas. Las condiciones de carrera se intercalaron con fixtures y no prueban concurrencia distribuida real. La verificación depende de transacciones de D1 batch y funciones JSON. Pruebas reales en Preview y revisión independiente pendientes. Los tres dispositivos suspendidos durante la limpieza no fueron modificados.
