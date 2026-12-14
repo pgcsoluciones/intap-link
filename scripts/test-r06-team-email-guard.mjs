@@ -63,11 +63,11 @@ prepareTeamSeatInsert(db,'inherited','seat-inherited@team.internal.kawvo','').ru
 assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM users WHERE id IN ('special','fresh','inherited')").get().n,3)
 const corporate=readFileSync('api/src/team-corporate.ts','utf8')
 const assign=corporate.slice(corporate.indexOf("app.post('/api/v1/me/team/corporate/assign'"))
-assert.ok(assign.indexOf('await teamEmailConflict(c.env.DB, requestedEmail)') < assign.indexOf('const statements: any[]'))
-assert.ok(assign.includes('prepareTeamSeatInsert(c.env.DB, seatUserId, syntheticEmail, requestedEmail)'))
+assert.ok(!assign.includes('await teamEmailConflict(c.env.DB, requestedEmail)'))
+assert.ok(!assign.includes('prepareTeamSeatInsert('))
 assert.ok(assign.includes("allowed.has('email') ? (requestedEmail || null)"))
 assert.ok(!readFileSync('api/src/team-v2.ts','utf8').includes("app.post('/api/v1/me/team/join'"))
-assert.ok(readFileSync('api/src/team-join-authority.ts','utf8').includes('TEAM_EMAIL_CONFLICT_CODE'))
+assert.ok(readFileSync('api/src/team-join-authority.ts','utf8').includes('TEAM_MASTER_PREPARATION_REQUIRED'))
 console.log('PASS: normalized account conflicts, Team delegated emails, inherited contact, Intapcard exception, atomic seat rejection, retired route')
 
 // Run the actual bundled Worker against a read-only D1 fixture. Rejected
@@ -109,13 +109,30 @@ try {
     assert.deepEqual(mutations,[],path)
     return {status:response.status,data}
   }
+  // Exercise the actual Master assignment with an already-used contact email.
+  // Stop at batch intentionally: this verifies the contact no longer blocks
+  // preparation, but does not claim a full successful assignment.
+  {
+    let reachedBatch=false
+    const adapter={prepare(sql){return {bind(){return this},async first(){
+      if(sql.includes('FROM auth_sessions'))return {user_id:'shared',id:'session'}
+      if(sql.includes('SELECT tw.*,p.name master_name'))return {id:'master-team',master_profile_id:'team-b',master_slug:'empresa'}
+      if(sql.includes('SELECT tc.id,tc.status,tc.expires_at'))return {id:'code',status:'active',expires_at:'2099-01-01 00:00:00',permissions_json:'["email"]',artifact_id:'device',artifact_status:'available',activation_code_id:'secret'}
+      if(sql.includes('SELECT whatsapp,email,phone FROM profile_contact'))return null
+      if(sql.includes('SELECT id FROM profiles WHERE lower(slug)'))return null
+      return null
+    },async all(){return {results:[]}},async run(){return {success:true}}}},
+    async batch(){reachedBatch=true;throw new Error('fixture intentional stop')}}
+    const prevError=console.error;console.error=()=>{}
+    try { await worker.fetch(new Request('https://app.preview.intaprd.com/api/v1/me/team/corporate/assign',{method:'POST',headers:{'Content-Type':'application/json',Cookie:'intap_preview_session_id=test'},body:JSON.stringify({team_code:'TEAM-ABCD-EFGH',public_code:'ABCDEFGH',name:'Colaborador',role_title:'Ventas',email:'OWNER@EXAMPLE.COM'})}),{ENVIRONMENT:'preview',DB:adapter,INTAPCARD_MULTI_PROFILE_ENABLED:'1'}) } finally {console.error=prevError}
+    assert.equal(reachedBatch,true,'A contact email must not block Team Master assignment')
+    console.log('PASS: actual Team handler reaches assignment batch with existing contact email (mock stop)')
+  }
   const payload={team_code:'TEAM-ABCD-EFGH',public_code:'ABCDEFGH',name:'Colaborador',role_title:'Ventas',email:' OWNER@EXAMPLE.COM '}
-  let result=await request('/api/v1/me/team/corporate/assign','shared',payload)
-  assert.equal(result.status,409,JSON.stringify(result));assert.equal(result.data.code,'team_email_already_associated')
-  result=await request('/api/v1/me/team/corporate/assign','free',payload)
-  assert.equal(result.status,409);assert.equal(result.data.code,'team_email_already_associated')
+  let result=await request('/api/v1/me/team/corporate/assign','free',payload)
+  assert.equal(result.status,403)
   result=await request('/api/v1/me/team/join','free')
-  assert.equal(result.status,409);assert.equal(result.data.code,'team_email_already_associated')
+  assert.equal(result.status,409);assert.equal(result.data.code,'TEAM_MASTER_PREPARATION_REQUIRED')
   result=await request('/api/v1/me/team/join','qa')
   assert.equal(result.status,409);assert.equal(result.data.code,'TEAM_MASTER_PREPARATION_REQUIRED')
   result=await request('/api/v1/me/team/join','free',{},false)
@@ -124,7 +141,7 @@ try {
     result=await request('/api/v1/me/artifacts/scan/confirm',actor,{public_code:'ABCDEFGH',confirm_account:true,confirm_email:email})
     assert.equal(result.status,409,JSON.stringify(result));assert.equal(result.data.code,'link_email_already_associated')
   }
-  console.log('PASS: 7 actual Worker HTTP rejections, no activation/device/profile writes')
+  console.log('PASS: 6 actual Worker HTTP rejections, no activation/device/profile writes')
   // Full batch execution for independent activation, including an account
   // that obtains a sponsored presentation after the read-only preflight.
   async function scanCase(email, { existing=false, race=false, special=false }={}) {
