@@ -1,6 +1,7 @@
 import app from './index'
 import { cookieNames } from './lib/cookies'
 import { syncTeamMemberFromMaster } from './team-master-sync'
+import { normalizeTeamEmail, teamEmailConflict, teamSessionEmailConflict, prepareTeamSeatInsert, TEAM_EMAIL_CONFLICT_CODE, TEAM_EMAIL_CONFLICT_MESSAGE } from './team-email-guard'
 
 const ADMIN_ROLES = new Set(['member', 'editor', 'subadmin'])
 const KDF_ITERATIONS = 50000
@@ -154,7 +155,12 @@ async function verifyAssignmentState(c: any, teamId: string, memberId: string, p
 app.get('/api/v1/me/team/corporate/prepare', requireAuth, async (c: any) => {
   const userId = c.get('userId') as string
   const team = await masterTeam(c, userId)
-  if (!team) return c.json({ ok: false, error: 'Solo el Administrador Master puede preparar dispositivos Team.' }, 403)
+  if (!team) {
+    if (await teamSessionEmailConflict(c.env.DB, userId)) {
+      return c.json({ ok: false, code: TEAM_EMAIL_CONFLICT_CODE, error: TEAM_EMAIL_CONFLICT_MESSAGE + ' El Administrador Master debe preparar el dispositivo.' }, 409)
+    }
+    return c.json({ ok: false, error: 'Solo el Administrador Master puede preparar dispositivos Team.' }, 403)
+  }
   const code = normalizeCode(c.req.query('team_code'))
   const publicCode = normalizeCode(c.req.query('public_code'))
   const validated: any = await validateCodeForTeam(c, String((team as any).id), code, publicCode)
@@ -172,7 +178,12 @@ app.get('/api/v1/me/team/corporate/prepare', requireAuth, async (c: any) => {
 app.post('/api/v1/me/team/corporate/assign', requireAuth, async (c: any) => {
   const userId = c.get('userId') as string
   const team = await masterTeam(c, userId)
-  if (!team) return c.json({ ok: false, error: 'Solo el Administrador Master puede preparar dispositivos Team.' }, 403)
+  if (!team) {
+    if (await teamSessionEmailConflict(c.env.DB, userId)) {
+      return c.json({ ok: false, code: TEAM_EMAIL_CONFLICT_CODE, error: TEAM_EMAIL_CONFLICT_MESSAGE + ' El Administrador Master debe preparar el dispositivo.' }, 409)
+    }
+    return c.json({ ok: false, error: 'Solo el Administrador Master puede preparar dispositivos Team.' }, 403)
+  }
 
   let body: any = {}
   try { body = await c.req.json() } catch { return c.json({ ok: false, error: 'Solicitud inválida.' }, 400) }
@@ -193,10 +204,17 @@ app.post('/api/v1/me/team/corporate/assign', requireAuth, async (c: any) => {
 
   const requestedPhone = cleanText(body.phone, 40)
   const requestedWhatsapp = cleanText(body.whatsapp, 40)
-  const requestedEmail = cleanText(body.email, 180).toLowerCase()
+  const requestedEmail = normalizeTeamEmail(body.email)
   if (requestedPhone && !allowed.has('phone')) return c.json({ ok: false, error: 'Teléfono no está habilitado para este código Team.' }, 400)
   if (requestedWhatsapp && !allowed.has('whatsapp')) return c.json({ ok: false, error: 'WhatsApp no está habilitado para este código Team.' }, 400)
   if (requestedEmail && !allowed.has('email')) return c.json({ ok: false, error: 'Correo no está habilitado para este código Team.' }, 400)
+
+  if (requestedEmail && (requestedEmail.length > 180 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requestedEmail))) {
+    return c.json({ ok: false, error: 'Introduce un correo válido para el colaborador.' }, 400)
+  }
+  if (await teamEmailConflict(c.env.DB, requestedEmail)) {
+    return c.json({ ok: false, code: TEAM_EMAIL_CONFLICT_CODE, error: TEAM_EMAIL_CONFLICT_MESSAGE }, 409)
+  }
 
   const masterContact = await c.env.DB.prepare(`SELECT whatsapp,email,phone FROM profile_contact WHERE profile_id=? LIMIT 1`).bind(String((team as any).master_profile_id)).first()
   const phone = allowed.has('phone') ? (requestedPhone || null) : ((masterContact as any)?.phone ?? null)
@@ -223,9 +241,9 @@ app.post('/api/v1/me/team/corporate/assign', requireAuth, async (c: any) => {
   // a default. Insert only the portable columns so Team assignment works across
   // both schemas without requiring a destructive/auth-schema migration.
   const statements: any[] = [
-    c.env.DB.prepare(`INSERT INTO users(id,email) VALUES(?,?)`).bind(seatUserId,syntheticEmail),
+    prepareTeamSeatInsert(c.env.DB, seatUserId, syntheticEmail, requestedEmail),
     c.env.DB.prepare(`INSERT INTO profiles(id,user_id,slug,plan_id,theme_id,layout_id,name,bio,category,subcategory,free_palette_id,avatar_url,hero_url,template_data,is_published,created_at,updated_at) VALUES(?,?,?,'free',?,?,?,?,?,?,?,?,?,?,0,datetime('now'),datetime('now'))`).bind(profileId,seatUserId,slug,String((team as any).master_theme_id || 'default'),String((team as any).master_layout_id || 'esencial'),name,String((team as any).master_bio || ''),String((team as any).master_category || ''),String((team as any).master_subcategory || ''),String((team as any).master_palette_id || ''),initialAvatar,String((team as any).master_hero_url || ''),JSON.stringify(templateData)),
-    c.env.DB.prepare(`INSERT INTO profile_contact(profile_id,whatsapp,email,phone,hours,address,map_url) SELECT ?,?,?,?,hours,address,map_url FROM profile_contact WHERE profile_id=?`).bind(profileId,whatsapp,email,phone,String((team as any).master_profile_id)),
+    c.env.DB.prepare(`INSERT INTO profile_contact(profile_id,whatsapp,email,phone,hours,address,map_url) SELECT ?,?,?,?,mc.hours,mc.address,mc.map_url FROM (SELECT 1) seed LEFT JOIN profile_contact mc ON mc.profile_id=?`).bind(profileId,whatsapp,email,phone,String((team as any).master_profile_id)),
     c.env.DB.prepare(`INSERT INTO team_members(id,team_id,user_id,profile_id,artifact_id,invite_code_id,status,permissions_json,admin_role,joined_at,updated_at) VALUES(?,?,?,?,?,?,'active',?,?,datetime('now'),datetime('now'))`).bind(memberId,String((team as any).id),seatUserId,profileId,String(invite.artifact_id),String(invite.id),JSON.stringify(permissions),accessRole),
     c.env.DB.prepare(`UPDATE intap_artifacts SET owner_user_id=?,profile_id=?,status='activated',activated_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND owner_user_id IS NULL AND status IN('available','unassigned')`).bind(seatUserId,profileId,String(invite.artifact_id)),
     c.env.DB.prepare(`UPDATE artifact_activation_codes SET status='used',used_at=datetime('now') WHERE id=? AND status='active'`).bind(String(invite.activation_code_id)),
@@ -246,6 +264,9 @@ app.post('/api/v1/me/team/corporate/assign', requireAuth, async (c: any) => {
   }
 
   try { await c.env.DB.batch(statements) } catch (error) {
+    if (await teamEmailConflict(c.env.DB, requestedEmail)) {
+      return c.json({ ok: false, code: TEAM_EMAIL_CONFLICT_CODE, error: TEAM_EMAIL_CONFLICT_MESSAGE }, 409)
+    }
     console.error('[team/corporate/assign] failed', error)
     return c.json({ ok: false, error: 'No pudimos preparar este dispositivo. El código no fue consumido.' }, 409)
   }

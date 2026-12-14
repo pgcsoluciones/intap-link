@@ -84,6 +84,7 @@ export default function TeamActivationAuthorityGate({ publicCode, teamCode }: { 
 
           {state === 'different_account' && <div className="mt-4 rounded-2xl bg-rose-50 p-4 text-sm leading-6 text-rose-900">
             <p className="font-black">Hay otra cuenta iniciada en este navegador.</p>
+            {data?.account_email_conflict && <p role="alert" className="mt-2 font-bold">{data.account_email_message}</p>}
             <p className="mt-1">Este código pertenece a {data?.team_name || 'otro Team'}. Cambia a la cuenta de su Administrador Master para continuar.</p>
             <button type="button" onClick={() => void switchAccount()} disabled={switching} className="mt-4 w-full rounded-2xl bg-slate-950 px-4 py-4 text-sm font-black text-white disabled:opacity-40">{switching ? 'Cambiando cuenta…' : 'Cambiar a la cuenta Master correcta'}</button>
           </div>}

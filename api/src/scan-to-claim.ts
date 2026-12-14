@@ -1,4 +1,5 @@
 import { confirmedProduct } from './activation-confirmation'
+import { independentModalityConflict, INDEPENDENT_MODALITY_CONFLICT_SQL, LINK_MODALITY_CONFLICT } from './link-activation-modality'
 import app from './index'
 import { cookieNames, buildScopedCookie, isPreviewEnvironment } from './lib/cookies'
 import { isPublicCodeShape } from './artifacts'
@@ -282,6 +283,9 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
   const multiProfileEnabled = String(c.env.INTAPCARD_MULTI_PROFILE_ENABLED || '') === '1'
     && String((identity as any)?.email || '').trim().toLowerCase() === 'intapcard@gmail.com'
   if (multiProfileEnabled) profile = null
+  if (!multiProfileEnabled && await independentModalityConflict(c.env.DB, userId)) {
+    return c.json(LINK_MODALITY_CONFLICT, 409)
+  }
 
   // The directory's historical restriction must also hold for direct scans.
   // Never consume another device into an existing Intapcard Free/Link profile.
@@ -307,8 +311,9 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
           (id, user_id, slug, plan_id, theme_id, layout_id, is_published, template_data)
          SELECT ?, ?, ?, 'free', 'default', 'esencial', 0,
                 '{"physical_activation_onboarding":{"version":1,"step":1,"status":"in_progress"}}'
-          WHERE (? = 1 OR NOT EXISTS (SELECT 1 FROM profiles WHERE user_id = ?))`,
-      ).bind(profileId, userId, temporarySlug, multiProfileEnabled ? 1 : 0, userId),
+          WHERE (? = 1 OR (NOT EXISTS (SELECT 1 FROM profiles WHERE user_id = ?)
+           AND NOT EXISTS (${INDEPENDENT_MODALITY_CONFLICT_SQL})))`,
+      ).bind(profileId, userId, temporarySlug, multiProfileEnabled ? 1 : 0, userId, userId, userId),
     )
   }
 
@@ -322,6 +327,7 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
           AND status IN ('available', 'unassigned')
           AND NOT EXISTS(SELECT 1 FROM sponsor_artifacts sa WHERE sa.artifact_id=intap_artifacts.id)
           AND NOT EXISTS(SELECT 1 FROM team_members tm WHERE tm.artifact_id=intap_artifacts.id)
+          AND (? = 1 OR NOT EXISTS (${INDEPENDENT_MODALITY_CONFLICT_SQL}))
           AND EXISTS (
             SELECT 1 FROM artifact_activation_intents i
              WHERE i.intent_hash = ?
@@ -337,6 +343,7 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
           )`,
     ).bind(
       userId, profileId, claimAt, claimAt, artifactId,
+      multiProfileEnabled ? 1 : 0, userId, userId,
       intentHash, activationCodeId, claimAt,
       profileId, userId,
     ),
@@ -398,6 +405,9 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
   try {
     await c.env.DB.batch(statements)
   } catch (error) {
+    if (!multiProfileEnabled && await independentModalityConflict(c.env.DB, userId)) {
+      return c.json(LINK_MODALITY_CONFLICT, 409)
+    }
     console.error('[scan/confirm] atomic claim rejected', error)
     return c.json({ ok: false, error: 'No se pudo completar la activación. El producto no fue consumido; vuelve a intentarlo.' }, 409)
   }

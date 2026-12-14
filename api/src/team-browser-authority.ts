@@ -1,5 +1,6 @@
 import app from './index'
 import { cookieNames } from './lib/cookies'
+import { teamSessionEmailConflict, TEAM_EMAIL_CONFLICT_MESSAGE } from './team-email-guard'
 
 const TEAM_RESUME_COOKIE = 'kawvo_team_resume'
 const TEAM_RESUME_MAX_AGE = 15 * 60
@@ -145,6 +146,10 @@ app.post('/api/v1/public/team/browser-authority', async (c: any) => {
       ? 'master_verified'
       : 'different_account'
 
+  const emailConflict = sessionState === 'different_account' && sessionUser
+    ? await teamSessionEmailConflict(c.env.DB, sessionUser)
+    : false
+
   return c.json({
     ok: true,
     data: {
@@ -155,6 +160,8 @@ app.post('/api/v1/public/team/browser-authority', async (c: any) => {
       team_code: teamCode,
       session_state: sessionState,
       master_verified: sessionState === 'master_verified',
+      account_email_conflict: emailConflict,
+      account_email_message: emailConflict ? TEAM_EMAIL_CONFLICT_MESSAGE : null,
     },
   })
 })

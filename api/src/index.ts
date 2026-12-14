@@ -1,3 +1,4 @@
+import { independentModalityConflict, INDEPENDENT_MODALITY_CONFLICT_SQL, LINK_MODALITY_CONFLICT } from './link-activation-modality'
 import { resolveOwnedSponsoredProfile } from './sponsored-profile-scope'
 import { sponsoredMultiProfileAccess } from './sponsored-multiprofile-access'
 import { baseKitRecords } from './base-kit-records'
@@ -1932,6 +1933,9 @@ me.post('/profile/claim', async (c) => {
   if (RESERVED_SLUGS.has(slug))
     return c.json({ ok: false, error: 'Slug reservado' }, 400)
 
+  const multi = await sponsoredMultiProfileAccess(c, userId)
+  if (!multi && await independentModalityConflict(c.env.DB, userId)) return c.json(LINK_MODALITY_CONFLICT, 409)
+
   const existing = await c.env.DB.prepare(
     `SELECT id FROM profiles WHERE user_id = ? LIMIT 1`
   ).bind(userId).first()
@@ -1948,9 +1952,11 @@ me.post('/profile/claim', async (c) => {
       `INSERT INTO profiles (
          id, user_id, slug, plan_id, theme_id, layout_id, is_published
        )
-       VALUES (?, ?, ?, 'free', 'default', 'esencial', 0)`
-    ).bind(profileId, userId, slug).run()
+       VALUES (?, CASE WHEN (? = 1 OR NOT EXISTS (${INDEPENDENT_MODALITY_CONFLICT_SQL})) THEN ? ELSE NULL END,
+         ?, 'free', 'default', 'esencial', 0)`
+    ).bind(profileId, multi ? 1 : 0, userId, userId, userId, slug).run()
   } catch (e: any) {
+    if (!multi && await independentModalityConflict(c.env.DB, userId)) return c.json(LINK_MODALITY_CONFLICT, 409)
     console.error('[POST /me/profile/claim] D1 error:', e)
     return c.json({ ok: false, error: e?.message || 'Error al crear perfil' }, 500)
   }
