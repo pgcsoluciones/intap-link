@@ -1954,7 +1954,7 @@ me.post('/profile/claim', async (c) => {
        )
        VALUES (?, CASE WHEN (? = 1 OR NOT EXISTS (${INDEPENDENT_MODALITY_CONFLICT_SQL})) THEN ? ELSE NULL END,
          ?, 'free', 'default', 'esencial', 0)`
-    ).bind(profileId, multi ? 1 : 0, userId, userId, userId, slug).run()
+    ).bind(profileId, multi ? 1 : 0, userId, userId, userId, userId, slug).run()
   } catch (e: any) {
     if (!multi && await independentModalityConflict(c.env.DB, userId)) return c.json(LINK_MODALITY_CONFLICT, 409)
     console.error('[POST /me/profile/claim] D1 error:', e)

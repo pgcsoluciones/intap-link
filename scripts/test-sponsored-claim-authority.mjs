@@ -3,9 +3,9 @@ import {readFileSync} from 'node:fs'
 import {build} from 'esbuild'
 const compiled=await build({entryPoints:['api/src/sponsored-claim-authority.ts'],bundle:true,write:false,platform:'node',format:'esm'})
 const {sponsoredClaimAuthority:guard}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'))
-function context(email,link){
+function context(email,link,medical=false){
  const queries=[]
- return {queries,env:{DB:{prepare(sql){assert.match(sql,/^SELECT /);return {bind(id){assert.equal(id,'owner');queries.push(sql);return {first:async()=>sql.includes('FROM users')?(email?{email}:null):link?{id:'link'}:null}}}}}}}
+ return {queries,env:{DB:{prepare(sql){assert.match(sql,/^SELECT /);return {bind(id){assert.equal(id,'owner');queries.push(sql);return {first:async()=>sql.includes('FROM users')?(email?{email}:null):sql.includes('FROM medical_profiles')?(medical?{id:'medical'}:null):link?{id:'link'}:null}}}}}}}
 }
 const yes={confirm_account:true,confirm_email:'owner@example.com'}
 for(const body of [{},{confirm_account:false,confirm_email:'owner@example.com'},{confirm_account:'true',confirm_email:'owner@example.com'}]){
@@ -14,6 +14,8 @@ for(const body of [{},{confirm_account:false,confirm_email:'owner@example.com'},
 assert.equal((await guard(context('other@example.com',false),'owner',yes,false)).code,'sponsored_account_mismatch')
 assert.equal((await guard(context('',false),'owner',yes,false)).code,'sponsored_account_mismatch')
 assert.equal((await guard(context('owner@example.com',true),'owner',yes,false)).code,'sponsored_existing_link')
+assert.equal((await guard(context('owner@example.com',false,true),'owner',yes,false)).code,'sponsored_existing_medical')
+assert.equal((await guard(context('owner@example.com',false,true),'owner',yes,true)).ok,true)
 assert.equal((await guard(context('owner@example.com',false),'owner',yes,false)).ok,true)
 assert.equal((await guard(context('owner@example.com',true),'owner',yes,true)).ok,true)
 assert.equal((await guard(context('owner@example.com',true),'owner',{},true)).ok,false)

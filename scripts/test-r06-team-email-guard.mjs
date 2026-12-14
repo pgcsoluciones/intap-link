@@ -137,11 +137,11 @@ try {
   assert.equal(result.status,409);assert.equal(result.data.code,'TEAM_MASTER_PREPARATION_REQUIRED')
   result=await request('/api/v1/me/team/join','free',{},false)
   assert.equal(result.status,401);assert.equal(result.data.code,undefined)
-  for(const [actor,email] of [['seat','seat-a@team.internal.kawvo'],['sponsor','sp@example.com']]){
+  for(const [actor,email] of [['seat','seat-a@team.internal.kawvo'],['sponsor','sp@example.com'],['med','med@example.com']]){
     result=await request('/api/v1/me/artifacts/scan/confirm',actor,{public_code:'ABCDEFGH',confirm_account:true,confirm_email:email})
     assert.equal(result.status,409,JSON.stringify(result));assert.equal(result.data.code,'link_email_already_associated')
   }
-  console.log('PASS: 6 actual Worker HTTP rejections, no activation/device/profile writes')
+  console.log('PASS: 7 actual Worker HTTP rejections, no activation/device/profile writes')
   // Full batch execution for independent activation, including an account
   // that obtains a sponsored presentation after the read-only preflight.
   async function scanCase(email, { existing=false, race=false, special=false }={}) {
@@ -152,6 +152,7 @@ try {
       CREATE TABLE profiles(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,slug TEXT UNIQUE,plan_id TEXT,theme_id TEXT,layout_id TEXT,is_published INTEGER,template_data TEXT,is_active INTEGER DEFAULT 1);
       CREATE TABLE team_members(user_id TEXT,artifact_id TEXT);
       CREATE TABLE sponsored_profiles(user_id TEXT);
+      CREATE TABLE medical_profiles(user_id TEXT);
       CREATE TABLE sponsor_artifacts(artifact_id TEXT);
       CREATE TABLE intap_artifacts(id TEXT PRIMARY KEY,public_code TEXT,product_type TEXT,status TEXT,owner_user_id TEXT,profile_id TEXT,activated_at TEXT,updated_at TEXT);
       CREATE TABLE artifact_activation_codes(id TEXT PRIMARY KEY,artifact_id TEXT,status TEXT,expires_at TEXT,used_at TEXT);
@@ -168,7 +169,7 @@ try {
     const adapter={
       prepare(sql){let args=[];return {bind(...a){args=a;return this},async first(){return db2.prepare(sql).get(...args)??null},async run(){return db2.prepare(sql).run(...args)}}},
       async batch(statements){
-        if(race)db2.exec("INSERT INTO sponsored_profiles VALUES('u')")
+        if(race)db2.exec("INSERT INTO "+(race==='medical'?'medical_profiles':'sponsored_profiles')+" VALUES('u')")
         db2.exec('BEGIN')
         try{for(const stmt of statements)await stmt.run();db2.exec('COMMIT')}
         catch(error){db2.exec('ROLLBACK');throw error}
@@ -191,6 +192,7 @@ try {
   await scanCase('ordinary@example.com',{existing:true})
   await scanCase('intapcard@gmail.com',{existing:true,special:true})
   await scanCase('fresh@example.com',{race:true})
+  await scanCase('fresh@example.com',{race:'medical'})
   console.log('PASS: actual independent claim SQL, existing-profile link, Intapcard new profile, concurrent Sponsored rollback')
 
 } finally { rmSync(temp,{recursive:true,force:true}) }

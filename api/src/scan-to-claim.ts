@@ -313,7 +313,7 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
                 '{"physical_activation_onboarding":{"version":1,"step":1,"status":"in_progress"}}'
           WHERE (? = 1 OR (NOT EXISTS (SELECT 1 FROM profiles WHERE user_id = ?)
            AND NOT EXISTS (${INDEPENDENT_MODALITY_CONFLICT_SQL})))`,
-      ).bind(profileId, userId, temporarySlug, multiProfileEnabled ? 1 : 0, userId, userId, userId),
+      ).bind(profileId, userId, temporarySlug, multiProfileEnabled ? 1 : 0, userId, userId, userId, userId),
     )
   }
 
@@ -343,7 +343,7 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
           )`,
     ).bind(
       userId, profileId, claimAt, claimAt, artifactId,
-      multiProfileEnabled ? 1 : 0, userId, userId,
+      multiProfileEnabled ? 1 : 0, userId, userId, userId,
       intentHash, activationCodeId, claimAt,
       profileId, userId,
     ),

@@ -10,6 +10,8 @@ export async function sponsoredClaimAuthority(c:any,userId:string,body:any,multi
   if(!multiProfileAllowed){
     const link=await c.env.DB.prepare('SELECT id FROM profiles WHERE user_id=? LIMIT 1').bind(userId).first()
     if(link)return {ok:false,status:409 as const,code:'sponsored_existing_link',error:'Este correo ya administra una presentación Link. Usa otro correo para activar el patrocinado sin sustituir tu acceso habitual.'}
+    const medical=await c.env.DB.prepare('SELECT id FROM medical_profiles WHERE user_id=? LIMIT 1').bind(userId).first()
+    if(medical)return {ok:false,status:409 as const,code:'sponsored_existing_medical',error:'Este correo ya administra una presentación KawMed. Usa otro correo para activar el patrocinado.'}
   }
   return {ok:true,status:200 as const,code:'',error:''}
 }

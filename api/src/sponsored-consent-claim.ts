@@ -64,7 +64,7 @@ app.post('/api/v1/me/sponsored-profile/claim',requireUser,async(c:any)=>{
   const sponsorName=clean((artifact as any).sponsor_name,160)
   try{
     await c.env.DB.batch([
-      c.env.DB.prepare(`INSERT INTO sponsored_profiles (id,sponsor_id,artifact_id,user_id,status,profile_role,consent_version,consent_accepted_at,consent_sponsor_name) VALUES (?,CASE WHEN (?=1 OR NOT EXISTS(SELECT 1 FROM profiles WHERE user_id=?)) THEN ? ELSE NULL END,?,?,'draft','beneficiary',?,datetime('now'),?)`).bind(profileId,multiProfileAllowed?1:0,userId,String((artifact as any).sponsor_id),artifactId,userId,CONSENT_VERSION,sponsorName),
+      c.env.DB.prepare(`INSERT INTO sponsored_profiles (id,sponsor_id,artifact_id,user_id,status,profile_role,consent_version,consent_accepted_at,consent_sponsor_name) VALUES (?,CASE WHEN (?=1 OR (NOT EXISTS(SELECT 1 FROM profiles WHERE user_id=?) AND NOT EXISTS(SELECT 1 FROM medical_profiles WHERE user_id=?))) THEN ? ELSE NULL END,?,?,'draft','beneficiary',?,datetime('now'),?)`).bind(profileId,multiProfileAllowed?1:0,userId,userId,String((artifact as any).sponsor_id),artifactId,userId,CONSENT_VERSION,sponsorName),
       c.env.DB.prepare(`UPDATE sponsor_artifacts SET status='activated',beneficiary_user_id=?,sponsored_profile_id=?,activated_at=datetime('now') WHERE artifact_id=? AND status='available'`).bind(userId,profileId,artifactId),
       c.env.DB.prepare(`UPDATE intap_artifacts SET status='activated',owner_user_id=?,activated_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status IN ('available','unassigned')`).bind(userId,artifactId),
       c.env.DB.prepare(`UPDATE artifact_activation_codes SET status='used',used_at=datetime('now') WHERE id=? AND status='active'`).bind(String((activation as any).id)),
