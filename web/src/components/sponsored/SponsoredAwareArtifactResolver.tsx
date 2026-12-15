@@ -1,3 +1,4 @@
+import { activatorAccessPath } from '../../../../shared/commercial-activator-access'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import ArtifactLinkResolver from '../ArtifactLinkResolver'
@@ -17,6 +18,7 @@ export default function SponsoredAwareArtifactResolver(){
   const [status,setStatus]=useState<Status>('loading');const [payload,setPayload]=useState<any>(null);const [error,setError]=useState('')
 
   const [canEnable,setCanEnable]=useState(false)
+  const [commercialPending,setCommercialPending]=useState(false)
   const [enabled,setEnabled]=useState(false)
   const [busy,setBusy]=useState(false)
   const [actionError,setActionError]=useState('')
@@ -28,6 +30,7 @@ export default function SponsoredAwareArtifactResolver(){
     setError('')
     setPayload(null)
     setCanEnable(false)
+    setCommercialPending(false)
     setEnabled(false)
     setActionError('')
     async function inspect() {
@@ -40,6 +43,7 @@ export default function SponsoredAwareArtifactResolver(){
         const result = await response.json()
         if (controller.signal.aborted) return
         if (result.code === 'commercial_enablement_required') {
+          setCommercialPending(true)
           const query = new URLSearchParams({ product: 'kawlink', code })
           const authority = await fetch(appOrigin() + '/api/v1/me/commercial-enablement/status?' + query, request)
             .then(res => res.ok ? res.json() : null)
@@ -109,7 +113,8 @@ export default function SponsoredAwareArtifactResolver(){
     canEnable ? <><h1 style={{fontSize:25}}>Habilitar para venta</h1><p>Código <strong>{code}</strong></p>
       <button type="button" disabled={busy} onClick={()=>void enable()} style={primary}>{busy?'Habilitando…':'Habilitar para venta'}</button>
       {actionError && <p role="alert">{actionError}</p>}</> :
-    error?<><h1 style={{fontSize:25,margin:'14px 0 8px'}}>No pudimos continuar</h1><p style={{color:'#64748b',lineHeight:1.6}}>{error}</p></>:
+    error?<><h1 style={{fontSize:25,margin:'14px 0 8px'}}>{commercialPending ? 'Dispositivo pendiente' : 'No pudimos continuar'}</h1><p style={{color:'#64748b',lineHeight:1.6}}>{error}</p>{commercialPending && activatorAccessPath('kawlink', code) &&
+      <a href={appOrigin() + activatorAccessPath('kawlink', code)} style={{fontSize:12,color:'#475569',textDecoration:'underline'}}>Activar</a>}</>:
     payload?.state==='sponsored_pending_activation'?<><div style={{width:52,height:52,borderRadius:'50%',background:'#ecfeff',color:'#0891b2',display:'grid',placeItems:'center',margin:'4px auto 16px',fontSize:24,fontWeight:900}}>✓</div><h1 style={{fontSize:27,margin:'0 0 8px'}}>Impulsamos tu crecimiento digital</h1><p style={{color:'#64748b',lineHeight:1.6,margin:'0 0 20px'}}>{payload.message||`${sponsor.name||'Nuestro patrocinador'} te invita a activar tu presentación digital.`}</p><div style={{margin:'0 0 18px',padding:14,borderRadius:16,background:'#f8fafc',textAlign:'left'}}><div style={{fontSize:11,fontWeight:800,color:'#64748b',textTransform:'uppercase'}}>Número físico del producto</div><div style={{marginTop:5,fontSize:18,fontWeight:900,color:'#0f172a'}}>{payload.artifact?.display_code||'No disponible en el registro'}</div></div><button type="button" onClick={()=>go(payload.next_url)} style={primary}>Activar ahora mi llavero</button><p style={{margin:'14px 0 0',fontSize:12,color:'#94a3b8'}}>Tu presentación patrocinada será permanente y podrás personalizar tus datos.</p></>:
     payload?.state==='sponsored_sponsor_inspection'?<><div style={{width:52,height:52,borderRadius:'50%',background:'#ecfeff',color:'#0891b2',display:'grid',placeItems:'center',margin:'4px auto 16px',fontSize:22,fontWeight:900}}>i</div><h1 style={{fontSize:26,margin:'0 0 8px'}}>Este producto es de tu patrocinio</h1><p style={{color:'#64748b',lineHeight:1.6}}>{payload.message}</p><div style={{margin:'16px 0',padding:14,borderRadius:16,background:'#f8fafc',fontWeight:900}}>Código {code}</div><button type="button" onClick={()=>go(payload.manage_url)} style={primary}>Ver en mi panel</button><p style={{margin:'12px 0 0',fontSize:12,color:'#94a3b8'}}>Esta consulta es solo informativa. El producto no ha sido activado ni reclamado.</p></>:
     payload?.state==='sponsored_master'?<><h1 style={{fontSize:26,margin:'8px 0'}}>Llavero Master</h1><p style={{color:'#64748b',lineHeight:1.6}}>{payload.message}</p><div style={{margin:'16px 0',padding:14,borderRadius:16,background:'#f8fafc',fontWeight:900}}>Código {code}</div><button type="button" onClick={()=>go(payload.manage_url)} style={primary}>Abrir panel de patrocinio</button></>:

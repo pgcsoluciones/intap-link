@@ -1,3 +1,4 @@
+import { activatorAccessPath } from '../../../../shared/commercial-activator-access'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { apiGet, apiPost } from '../../lib/api'
@@ -58,7 +59,10 @@ export function CommercialControls({ product, code, scan = false, fallback }: { 
 
   if (scan && checking) return <p role="status" className="text-sm">Verificando el permiso de habilitación…</p>
   if (scan && !status?.can_enable && !message) {
-    return fallback ? <p role="status" className="rounded-xl bg-slate-50 p-4 text-sm">{fallback}</p> : null
+    return fallback ? <div className="rounded-xl bg-slate-50 p-4 text-sm">
+      <p role="status">{fallback}</p>
+      {activatorAccessPath(product, code) && <a className="mt-2 inline-block text-xs underline" href={activatorAccessPath(product, code)}>Activar</a>}
+    </div> : null
   }
   if (!status && !error && !message) return null
   return <section aria-label="Habilitación comercial" className="space-y-2 rounded-xl border border-slate-200 p-3">

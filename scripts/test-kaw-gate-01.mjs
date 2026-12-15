@@ -163,7 +163,7 @@ try {
       headers: { Cookie: user ? `intap_preview_session_id=${user}; intap_preview_scan_activation_v2=existing-intent` : '', 'Content-Type': contentType },
       body: body ? JSON.stringify(body) : undefined,
     }),
-    { DB: adapter, ENVIRONMENT: 'preview', COMMERCIAL_GATE_ENFORCED: gate, ADMIN_EMAILS: 'root@example.com' },
+    { DB: adapter, ENVIRONMENT: 'preview', COMMERCIAL_GATE_ENFORCED: gate, GOOGLE_CLIENT_ID: 'test-client', ADMIN_EMAILS: 'root@example.com' },
   )
   const agents = 'superadmin/commercial-enablement/agents'
   const action = (user, product, code) => req('me/commercial-enablement/enable', user, {product, code})
@@ -407,6 +407,22 @@ try {
   await assertBlocked('public/kawmed/claim/MED-ABC-DEF')
   assert.equal((await grant('root','agent@example.com','revoke')).status,200)
   assert.equal((await commercialStatus('agent','kawlink','QWERTY24')).status,403)
+  const oauth = await req('auth/google/start?activator_product=kawlink&activator_code=QWERTY24')
+  assert.equal(oauth.status,302)
+  assert.ok(oauth.headers.getSetCookie().some(cookie => cookie.startsWith('kawvo_activator_oauth=kawlink%3AQWERTY24;') && cookie.includes('HttpOnly')))
+  const badTarget = await req('auth/google/start?activator_product=kawmed&activator_code=QWERTY24')
+  assert.ok(badTarget.headers.getSetCookie().some(cookie => cookie.startsWith('kawvo_activator_oauth=;')))
+  let link = ''
+  const logLink = console.log
+  try {
+    console.log = (...parts) => { link += parts.join(' ') }
+    assert.equal((await req('auth/magic-link/start',null,{
+      email:'new-activator@example.com',mode:'login',activator_product:'kawlink',activator_code:'QWERTY24',
+    })).status,200)
+  } finally {
+    console.log = logLink
+  }
+  assert.match(link, /activator_product=kawlink&activator_code=QWERTY24/)
   console.log('PASS GATE-03: capacidad por sesión, bloqueo auditado, idempotencia y continuidad de dispositivos vinculados')
 } finally {
   db.close()

@@ -19,3 +19,9 @@ Evidencia local: pruebas HTTP GATE-01/02/03 con SQLite sintético, TypeScript AP
 Super Admin autoriza o retira un correo aunque todavía no exista una cuenta. El operador solo necesita iniciar sesión por el flujo habitual con ese correo. La API compara el correo de la sesión autenticada con la autorización activa y revalida el permiso al escribir. Crear un perfil o consumir previamente un enlace mágico deja de ser un requisito. Autorizar un correo no crea usuarios ni perfiles. La migración aditiva 0164 conserva las autorizaciones todavía efectivas y mantiene la auditoría anterior. Los nuevos cambios se auditan por correo con actor y fecha. El permiso por correo permite habilitar dispositivos, mientras el bloqueo y el otorgamiento de permisos mantienen la autoridad de Super Admin.
 
 El runner de Preview acepta `--activator-email` para este lote. Verifica 0163 y aplica exclusivamente 0164 sobre D1 Preview. Se mantiene la revisión por SHA y el QA visual en Preview.
+
+## Entrada pública para activadores
+
+Un dispositivo pendiente muestra el aviso público y un enlace discreto **Activar**. Ese enlace abre `/activadores` con producto y código validados. La pantalla ofrece **Soy comprador** y un modal para contactar al vendedor, sin pedir credenciales. El enlace mágico y Google devuelven al dispositivo original en la pantalla del activador. La API revalida la sesión y el permiso comercial antes de habilitar. La sesión autorizada que escanea sigue viendo la acción directa.
+
+El runner admite `--activator-access`, exige 0163 registrada en Preview y aplica únicamente 0164 si aún está pendiente. Se publican App, Web y Worker porque este ajuste incluye la pantalla, el enlace público y la continuación de autenticación. QA físico y OAuth real siguen pendientes de Preview.

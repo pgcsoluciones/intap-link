@@ -1,3 +1,4 @@
+import { activatorAccessPath } from '../../../../shared/commercial-activator-access'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { API_BASE, apiGet } from '../../lib/api'
@@ -30,6 +31,7 @@ export default function AuthCallback() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [error, setError] = useState('')
+  const activatorPath = !searchParams.get('flow') ? activatorAccessPath(searchParams.get('activator_product'), searchParams.get('activator_code')) : ''
 
   useEffect(() => {
     const token = searchParams.get('token')
@@ -62,6 +64,8 @@ export default function AuthCallback() {
           navigate(String(json.data?.next_url || '/admin/free/credentials?claimed=1'), { replace: true })
           return
         }
+
+        if (activatorPath) { navigate(activatorPath, { replace: true }); return }
 
         const sponsoredPath=!authFlow?sponsoredContinuationPath(searchParams.get('sponsored_code')):''
         if(sponsoredPath){navigate(sponsoredPath,{replace:true});return}
@@ -135,7 +139,7 @@ export default function AuthCallback() {
         navigate(authMode === 'register' ? '/admin/free/onboarding/welcome' : '/admin', { replace: true })
       })
       .catch(() => setError('Error de conexión. Inténtalo de nuevo.'))
-  }, [navigate, searchParams])
+  }, [navigate, searchParams, activatorPath])
 
   return (
     <main className="min-h-screen bg-[#f7f9fc] px-5 py-8 font-['Inter',sans-serif] text-slate-950">
@@ -146,7 +150,7 @@ export default function AuthCallback() {
               <p className="text-[11px] font-black uppercase tracking-[0.22em] text-rose-500">KAWVO LINK</p>
               <h1 className="mt-3 text-xl font-black">No pudimos abrir este enlace</h1>
               <p className="mt-2 text-sm leading-6 text-slate-500">{error}</p>
-              <a href={searchParams.get('flow')==='trial'?'/trial/login'+(searchParams.get('lead_token')?'?lead_token='+encodeURIComponent(searchParams.get('lead_token')||''):''):!searchParams.get('flow')&&searchParams.get('sponsored_code')?sponsoredContinuationLogin(searchParams.get('sponsored_code')):'/admin/login'} className="mt-5 inline-flex rounded-2xl bg-slate-950 px-5 py-3 text-sm font-extrabold text-white">Solicitar nuevo acceso</a>
+              <a href={activatorPath || (searchParams.get('flow')==='trial'?'/trial/login'+(searchParams.get('lead_token')?'?lead_token='+encodeURIComponent(searchParams.get('lead_token')||''):''):!searchParams.get('flow')&&searchParams.get('sponsored_code')?sponsoredContinuationLogin(searchParams.get('sponsored_code')):'/admin/login')} className="mt-5 inline-flex rounded-2xl bg-slate-950 px-5 py-3 text-sm font-extrabold text-white">Solicitar nuevo acceso</a>
             </>
           ) : (
             <>

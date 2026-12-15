@@ -14,6 +14,9 @@ migration=0163_commercial_block_audit.sql
 if [[ "${2:-}" == --activator-email ]]; then
   branch='fix/kaw-gate-activator-email-authorization'
   migration=0164_commercial_activator_email_grants.sql
+elif [[ "${2:-}" == --activator-access ]]; then
+  branch='feat/kaw-gate-activator-access'
+  migration=0164_commercial_activator_email_grants.sql
 fi
 remote="$(git ls-remote https://github.com/pgcsoluciones/intap-link.git "refs/heads/$branch" | cut -f1)"
 [[ "$remote" == "$sha" ]] || fail 'GitHub y el checkout ya no apuntan al mismo commit.'
@@ -63,7 +66,7 @@ check_d1 "SELECT COUNT(*) n FROM d1_migrations WHERE name IN ('0161_commercial_e
   fail 'Preview requiere GATE-01 y GATE-02 antes de GATE-03.'
 if [[ "$migration" == 0164_* ]]; then
   check_d1 "SELECT COUNT(*) n FROM d1_migrations WHERE name='0163_commercial_block_audit.sql';" 1 ||
-    fail 'La autorización por correo requiere GATE-03 aplicado en Preview.'
+    fail 'El acceso por correo requiere GATE-03 aplicado en Preview.'
 fi
 "$wrangler" d1 export "$db" --remote --config "$log/wrangler.d1.toml" --output "$log/d1-before.sql"
 [[ -s "$log/d1-before.sql" ]] || fail 'Falta el respaldo local de D1 Preview.'
