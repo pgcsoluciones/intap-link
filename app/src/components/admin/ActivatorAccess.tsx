@@ -73,7 +73,7 @@ export default function ActivatorAccess() {
 
   const isOperator = state === 'pending' || state === 'enabled'
   return <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8 text-slate-950">
-    <section className="w-full max-w-md space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+    <section className="w-full max-w-md space-y-4 rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-sm">
       <h1 className="text-2xl font-black">{isOperator ? 'Habilitar dispositivo' : 'Acceso para activadores'}</h1>
       {code && <p className="break-all font-mono text-sm text-slate-600">{code}</p>}
       {state === 'checking' && <p role="status">Verificando tu sesión…</p>}
@@ -83,7 +83,7 @@ export default function ActivatorAccess() {
       {state === 'login' && product && code && <>
         <form className="space-y-3" onSubmit={sendLink}>
           <label className="block text-sm font-bold">Correo autorizado
-            <input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 px-3 font-normal" />
+            <input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 px-3 text-left font-normal" />
           </label>
           <button className={primary} disabled={busy}>Enviar enlace de acceso</button>
         </form>
@@ -94,7 +94,7 @@ export default function ActivatorAccess() {
       </>}
       {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
       {(error || (state === 'login' && params.has('error'))) && <p role="alert" className="text-sm text-red-700">{error || 'No se completó el inicio de sesión. Intenta de nuevo.'}</p>}
-      {!isOperator && state !== 'checking' && <button type="button" className="min-h-11 text-sm font-semibold text-slate-700 underline" onClick={() => dialog.current?.showModal()}>Soy comprador</button>}
+      {!isOperator && state !== 'checking' && <button type="button" className="mx-auto block min-h-11 text-sm font-semibold text-slate-700 underline" onClick={() => dialog.current?.showModal()}>Soy comprador</button>}
       <dialog ref={dialog} aria-labelledby="buyer-title" className="m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white p-5 backdrop:bg-slate-950/50">
         <h2 id="buyer-title" className="text-lg font-black">Tu dispositivo está pendiente de habilitación</h2>
         <p className="mt-2 text-sm text-slate-700">Contacta al vendedor para que lo habilite. Después podrás volver a escanear el mismo QR o NFC.</p>
