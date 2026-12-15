@@ -1,3 +1,4 @@
+import { CommercialControls } from './CommercialControls'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { API_BASE, apiGet, apiPost } from '../../lib/api'
@@ -13,6 +14,7 @@ export default function KawMedMasterClaim(){
   const[context,setContext]=useState<any>(null)
   const[loading,setLoading]=useState(false)
   const[error,setError]=useState('')
+  const[commercialPending,setCommercialPending]=useState(false)
   const[message,setMessage]=useState('')
   const[currentEmail,setCurrentEmail]=useState('')
   const[wrongAccount,setWrongAccount]=useState(false)
@@ -20,11 +22,12 @@ export default function KawMedMasterClaim(){
   const[confirmed,setConfirmed]=useState(false)
 
   async function lookup(next=code){
-    const normalized=next.trim().toUpperCase();setError('');setMessage('');setContext(null);setConfirmed(false);setAuthKnown(false);setCurrentEmail('');setWrongAccount(false)
+    const normalized=next.trim().toUpperCase();setError('');setCommercialPending(false);setMessage('');setContext(null);setConfirmed(false);setAuthKnown(false);setCurrentEmail('');setWrongAccount(false)
     if(!valid(normalized)){setError('El enlace Master no es válido. Solicita un enlace de activación actualizado.');return}
     setLoading(true)
     try{
       const j:any=await apiGet('/public/kawmed-master/'+encodeURIComponent(normalized))
+      if(!j?.ok)setCommercialPending(j?.code==='commercial_enablement_required')
       if(!j?.ok)throw new Error(j?.error||'No pudimos validar el Master KawMed.')
       setContext(j.data||null)
       sessionStorage.setItem(CODE_KEY,normalized);localStorage.setItem(CODE_KEY,normalized)
@@ -97,7 +100,8 @@ export default function KawMedMasterClaim(){
       {context&&!authKnown&&<a href={'/admin/login?resume=kawmed_master&med_master_code='+encodeURIComponent(code)} onClick={()=>{sessionStorage.setItem(RESUME_KEY,'1');localStorage.setItem(RESUME_KEY,'1');sessionStorage.setItem(CODE_KEY,code)}} className="mt-4 block rounded-xl border border-slate-200 p-3 text-center text-sm font-bold">Iniciar sesión con el correo autorizado</a>}
       <div className="mt-4 flex justify-center gap-4 text-sm"><a href="/admin/login" onClick={()=>{sessionStorage.removeItem(RESUME_KEY);localStorage.removeItem(RESUME_KEY)}} className="font-semibold text-cyan-800">Ir a iniciar sesión</a><a href="/" onClick={()=>{sessionStorage.removeItem(RESUME_KEY);localStorage.removeItem(RESUME_KEY)}} className="font-semibold text-slate-600">Salir de la activación</a></div>
       {message&&<p className="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-700">{message}</p>}
-      {error&&<p className="mt-4 rounded-2xl bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{error}</p>}
+      {commercialPending && <CommercialControls key={code} product="kawmed_master" code={code} scan fallback={error} />}
+      {error&&!commercialPending&&<p className="mt-4 rounded-2xl bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{error}</p>}
     </div>
   </section></main>
 }

@@ -22,6 +22,11 @@ const targets = {
   },
 }
 
+const ownedSponsorMaster = `EXISTS (SELECT 1 FROM sponsor_artifacts sa
+  JOIN sponsor_tenants st ON st.id=sa.sponsor_id AND st.master_artifact_id=sa.artifact_id
+  JOIN sponsor_members sm ON sm.sponsor_id=st.id AND sm.role='owner' AND sm.status='active'
+  WHERE sa.artifact_id=i.id AND sa.artifact_role='master')`
+
 type CommercialEnv = { Bindings: { DB: D1Database; ADMIN_EMAILS?: string } }
 
 // Use the actual session identity, even when an App tab has a delegated profile open.
@@ -59,6 +64,58 @@ export function registerCommercialEnablementRoutes<E extends CommercialEnv>(
     const admins = String(c.env.ADMIN_EMAILS || '').split(',').map(email => email.trim().toLowerCase()).filter(Boolean)
     return { db: c.env.DB, bindings: [JSON.stringify(admins), hash] as const }
   }
+
+  app.get('/api/v1/me/commercial-enablement/status', async c => {
+    const session = await authority(c)
+    if (!session) return c.json({ ok: false, error: 'Inicia sesión para continuar.' }, 401)
+    const product = c.req.query('product') || ''
+    const target = Object.hasOwn(targets, product) ? targets[product as keyof typeof targets] : undefined
+    const code = (c.req.query('code') || '').trim().toUpperCase()
+    if (!target || !target.validCode(code)) return c.json({ ok: false, error: 'Producto o código inválido.' }, 422)
+    const row = await session.db.prepare(`${actorQuery}
+      SELECT a.is_admin OR a.is_agent AS allowed, i.commercial_state AS state,
+        a.is_admin=1 AND i.commercial_state='enabled'
+          AND ${product === 'kawlink' ? `NOT ${ownedSponsorMaster}` : '1'} AS can_block
+      FROM actor a LEFT JOIN ${target.inventory} i ON i.code=?
+      WHERE a.is_admin=1 OR a.is_agent=1`).bind(...session.bindings, code).first<{state: string | null; can_block: number}>()
+    if (!row) return c.json({ ok: false, error: 'Tu cuenta no puede gestionar la habilitación.' }, 403)
+    if (!row.state) return c.json({ ok: false, error: 'Dispositivo no encontrado.' }, 404)
+    c.header('Cache-Control', 'private, no-store')
+    return c.json({ ok: true, data: { state: row.state, can_enable: row.state === 'pending', can_block: Boolean(row.can_block) } })
+  })
+
+  app.post('/api/v1/superadmin/commercial-enablement/block', async c => {
+    const session = await authority(c)
+    if (!session) return c.json({ ok: false, error: 'Inicia sesión para continuar.' }, 401)
+    if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('Content-Type') || '')) {
+      return c.json({ ok: false, error: 'La solicitud debe enviarse como JSON.' }, 415)
+    }
+    const body = await c.req.json().catch(() => null)
+    const product = body?.product
+    const target = typeof product === 'string' && Object.hasOwn(targets, product)
+      ? targets[product as keyof typeof targets] : undefined
+    const code = typeof body?.code === 'string' ? body.code.trim().toUpperCase() : ''
+    if (!target || !target.validCode(code)) return c.json({ ok: false, error: 'Producto o código inválido.' }, 422)
+
+    const eligible = `SELECT i.id, a.id AS actor_id FROM ${target.inventory} i CROSS JOIN actor a
+      WHERE i.code=? AND a.is_admin=1 AND i.commercial_state='enabled'
+      AND ${product === 'kawlink' ? `NOT ${ownedSponsorMaster}` : '1'}`
+    const [audit, write, result] = await session.db.batch<{is_admin: number; state: string | null}>([
+      session.db.prepare(`${actorQuery}
+        INSERT INTO commercial_enablement_events(product,device_id,actor_user_id,occurred_at,action)
+        SELECT ?,id,actor_id,datetime('now'),'block' FROM (${eligible})`).bind(...session.bindings, product, code),
+      session.db.prepare(`${actorQuery} DELETE FROM ${target.table}
+        WHERE ${target.key} IN (SELECT id FROM (${eligible}))`).bind(...session.bindings, code),
+      session.db.prepare(`${actorQuery} SELECT a.is_admin, i.commercial_state AS state
+        FROM actor a LEFT JOIN ${target.inventory} i ON i.code=?`).bind(...session.bindings, code),
+    ])
+    const row = result.results[0]
+    if (!row?.is_admin) return c.json({ ok: false, error: 'Se requiere Super Admin.' }, 403)
+    if (row.state !== 'pending' || (audit.meta.changes > 0) !== (write.meta.changes > 0)) {
+      return c.json({ ok: false, error: 'Solo se puede bloquear un dispositivo habilitado que siga sin vincular.' }, 409)
+    }
+    return c.json({ ok: true, data: { blocked: true, changed: write.meta.changes > 0 } })
+  })
 
   app.post('/api/v1/me/commercial-enablement/enable', async c => {
     const session = await authority(c)

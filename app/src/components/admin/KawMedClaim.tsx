@@ -1,3 +1,4 @@
+import { CommercialControls } from './CommercialControls'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { API_BASE, apiGet, apiPost } from '../../lib/api'
@@ -15,6 +16,7 @@ export default function KawMedClaim(){
  const[account,setAccount]=useState<any>(null)
  const[loading,setLoading]=useState(true)
  const[busy,setBusy]=useState(false)
+  const [commercialPending,setCommercialPending]=useState(false)
  const[error,setError]=useState('')
  const[step,setStep]=useState<'scan'|'identity'|'confirm'>('scan')
 
@@ -25,7 +27,10 @@ export default function KawMedClaim(){
    sessionStorage.setItem(STORAGE_KEY,code)
    try{
     const publicResult:any=await apiGet('/public/kawmed/claim/'+encodeURIComponent(code))
-    if(!publicResult?.ok)throw Error(publicResult?.error||'Enlace de activación no disponible.')
+    if(!publicResult?.ok){
+      if(active)setCommercialPending(publicResult?.code==='commercial_enablement_required')
+      throw Error(publicResult?.error||'Enlace de activación no disponible.')
+    }
     if(!active)return
     setContext(publicResult.data||null)
     try{
@@ -87,7 +92,8 @@ export default function KawMedClaim(){
   <section className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-[460px] flex-col justify-center">
    <header className="text-center"><p className="text-xs font-black uppercase tracking-widest text-cyan-700">KAWMED</p><h1 className="mt-3 text-3xl font-black">Activa tu perfil médico</h1><p className="mt-2 text-sm text-slate-500">Tu enlace se comprueba automáticamente y conserva tu progreso.</p></header>
    <div className="mt-7 rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
-    {loading?<div role="status" className="py-8 text-center text-sm font-semibold text-slate-600">Verificando tu enlace…</div>:error&&!context?<p role="alert" className="rounded-xl bg-rose-50 p-4 text-sm font-bold text-rose-700">{error}</p>:<>
+    {commercialPending && <CommercialControls key={code} product="kawmed" code={code} scan fallback={error} />}
+    {loading?<div role="status" className="py-8 text-center text-sm font-semibold text-slate-600">Verificando tu enlace…</div>:error&&!context?commercialPending?null:<p role="alert" className="rounded-xl bg-rose-50 p-4 text-sm font-bold text-rose-700">{error}</p>:<>
      {step==='scan'?<div className="space-y-4">
       <p className="text-xs font-black uppercase tracking-wide text-cyan-800">Identificación de estación · KawMed</p>
       <h2 className="text-xl font-black">Estación {context?.display_code||'sin ID físico'}</h2>

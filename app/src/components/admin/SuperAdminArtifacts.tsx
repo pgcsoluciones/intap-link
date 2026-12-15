@@ -1,3 +1,4 @@
+import { CommercialAgents, CommercialControls } from './CommercialControls'
 import { useEffect, useRef, useState } from 'react'
 import { apiDelete, apiGet, apiPatch, apiPost } from '../../lib/api'
 import SuperAdminLayout from './SuperAdminLayout'
@@ -716,6 +717,7 @@ export default function SuperAdminArtifacts() {
           </section>
         )}
 
+        <CommercialAgents />
         <section className="rounded-3xl bg-white p-6 shadow-sm md:p-8">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div><p className="text-xs font-black uppercase tracking-[0.2em] text-slate-400">Inventario</p><h2 className="mt-1 text-2xl font-black">Productos generados</h2></div>
@@ -823,6 +825,7 @@ export default function SuperAdminArtifacts() {
             {message && <p role="status" className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">{message}</p>}
             <span role="status" className="sr-only">{copied ? 'Enlace copiado' : ''}</span>
 
+            <CommercialControls key={selected.public_code} product="kawlink" code={selected.public_code} />
             <section className="mt-5 space-y-2" aria-labelledby="artifact-history-title">
               <h3 id="artifact-history-title" className="text-lg font-black">Historial del dispositivo</h3>
               {!historyLoading && !historyError && !history.some(event=>event.action==='delivered') && selected.status!=='revoked' && <button type="button" disabled={saving} onClick={async()=>{

@@ -1,10 +1,11 @@
+import { CommercialControls } from './CommercialControls'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { apiGet, apiPost, INTAP_ACTIVE_TAB_STORAGE } from '../../lib/api'
 
 const SCAN_PUBLIC_CODE_KEY = 'kawvo_scan_public_code'
 
-type Phase = 'loading' | 'verified' | 'activated' | 'profile_draft' | 'profile_draft_owner' | 'blocked' | 'error'
+type Phase = 'loading' | 'verified' | 'activated' | 'profile_draft' | 'profile_draft_owner' | 'blocked' | 'commercial_pending' | 'error'
 
 type ProductInfo = {
   public_code?: string
@@ -65,7 +66,7 @@ export default function ScanActivationEntry() {
 
       if (!start.ok) {
         setMessage(start.error || 'No pudimos preparar la activación.')
-        setPhase('error')
+        setPhase(start.code === 'commercial_enablement_required' ? 'commercial_pending' : 'error')
         return
       }
 
@@ -97,7 +98,7 @@ export default function ScanActivationEntry() {
       if (!active) return
       if (!status.ok) {
         setMessage(status.error || 'No pudimos comprobar este producto.')
-        setPhase('error')
+        setPhase(status.code === 'commercial_enablement_required' ? 'commercial_pending' : 'error')
         return
       }
 
@@ -314,6 +315,7 @@ export default function ScanActivationEntry() {
             </div>
           )}
 
+          {phase === 'commercial_pending' && <CommercialControls key={code} product="kawlink" code={code} scan fallback={message} />}
           {(phase === 'blocked' || phase === 'error') && (
             <div className="py-4 text-center">
               <h1 className="text-2xl font-black">{phase === 'blocked' ? 'Producto no disponible' : 'No pudimos continuar'}</h1>
