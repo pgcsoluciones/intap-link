@@ -13,3 +13,9 @@ Base `0f142669bdd5e994271e5730fc650f6cc6f8210d` del PR #223. Este lote se concen
 En **Super Admin → Productos**, asignar un activador con correo verificado y comprobar que aparece en la lista. En el QR de un producto de prueba pendiente, probar la vista de comprador y la de Super Admin o activador. Habilitar, recargar como comprador y confirmar que comienza la vinculación. Antes del reclamo, bloquear desde la ficha y comprobar que el aviso vuelve a aparecer. Retirar el permiso de agente y confirmar que su sesión deja de ofrecer la acción. Repetir el bloqueo y la habilitación en un código de prueba KawMed. Los dispositivos que ya tienen dueño deben conservar el acceso. Usar los dominios canónicos de Preview para las sesiones.
 
 Evidencia local: pruebas HTTP GATE-01/02/03 con SQLite sintético, TypeScript API y builds Preview de App y Web. QA visual autenticado y ejecución remota del runner requieren la sesión Cloudflare del propietario.
+
+## Ajuste de autorización por correo
+
+Super Admin autoriza o retira un correo aunque todavía no exista una cuenta. El operador solo necesita iniciar sesión por el flujo habitual con ese correo. La API compara el correo de la sesión autenticada con la autorización activa y revalida el permiso al escribir. Crear un perfil o consumir previamente un enlace mágico deja de ser un requisito. Autorizar un correo no crea usuarios ni perfiles. La migración aditiva 0164 conserva las autorizaciones todavía efectivas y mantiene la auditoría anterior. Los nuevos cambios se auditan por correo con actor y fecha. El permiso por correo permite habilitar dispositivos, mientras el bloqueo y el otorgamiento de permisos mantienen la autoridad de Super Admin.
+
+El runner de Preview acepta `--activator-email` para este lote. Verifica 0163 y aplica exclusivamente 0164 sobre D1 Preview. Se mantiene la revisión por SHA y el QA visual en Preview.

@@ -10,6 +10,11 @@ root="$(git rev-parse --show-toplevel)"
 cd "$root"
 [[ "$(git rev-parse HEAD)" == "$sha" && -z "$(git status --porcelain)" ]] || fail 'Revisa el SHA y el estado del checkout.'
 branch='feature/kaw-gate-003-commercial-controls'
+migration=0163_commercial_block_audit.sql
+if [[ "${2:-}" == --activator-email ]]; then
+  branch='fix/kaw-gate-activator-email-authorization'
+  migration=0164_commercial_activator_email_grants.sql
+fi
 remote="$(git ls-remote https://github.com/pgcsoluciones/intap-link.git "refs/heads/$branch" | cut -f1)"
 [[ "$remote" == "$sha" ]] || fail 'GitHub y el checkout ya no apuntan al mismo commit.'
 cfg="$root/api/wrangler.preview.toml"
@@ -37,7 +42,6 @@ printf 'Recibos: %s\n' "$log"
 "$wrangler" deployments list --name "$worker" --config "$cfg" --json > "$log/worker-before.json"
 "$wrangler" deploy --dry-run --config "$cfg" --outdir "$log/dry-run"
 
-migration=0163_commercial_block_audit.sql
 mkdir "$log/migrations"
 cp "api/migrations-preview/$migration" "$log/migrations/"
 cat > "$log/wrangler.d1.toml" <<EOF
@@ -57,6 +61,10 @@ check_d1() {
 
 check_d1 "SELECT COUNT(*) n FROM d1_migrations WHERE name IN ('0161_commercial_enablement_foundation.sql','0162_commercial_master_continuity.sql');" 2 ||
   fail 'Preview requiere GATE-01 y GATE-02 antes de GATE-03.'
+if [[ "$migration" == 0164_* ]]; then
+  check_d1 "SELECT COUNT(*) n FROM d1_migrations WHERE name='0163_commercial_block_audit.sql';" 1 ||
+    fail 'La autorización por correo requiere GATE-03 aplicado en Preview.'
+fi
 "$wrangler" d1 export "$db" --remote --config "$log/wrangler.d1.toml" --output "$log/d1-before.sql"
 [[ -s "$log/d1-before.sql" ]] || fail 'Falta el respaldo local de D1 Preview.'
 
@@ -86,6 +94,12 @@ verify_entry "$web_origin" web/dist web-pages
 "$wrangler" d1 migrations apply "$db" --remote --config "$log/wrangler.d1.toml"
 check_d1 "SELECT COUNT(*) n FROM pragma_table_info('commercial_enablement_events') WHERE name='action';" 1 ||
   fail 'No quedó aplicada la auditoría de bloqueo.'
+check_d1 "SELECT COUNT(*) n FROM d1_migrations WHERE name='$migration';" 1 ||
+  fail "No quedó registrada la migración $migration."
+if [[ "$migration" == 0164_* ]]; then
+  check_d1 "SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name IN ('commercial_activation_email_grants','commercial_activation_email_events');" 2 ||
+    fail 'No quedó aplicada la autorización de activadores por correo.'
+fi
 
 temp_config="$(mktemp "$root/api/.gate-03-preview-XXXXXXXX")"
 mv "$temp_config" "$temp_config.toml"

@@ -47,8 +47,6 @@ try {
       ('agent','agent@example.com'),('unverified','unverified@example.com'),('revoked','revoked@example.com'),
       ('ambiguous','AGENT@example.com');
     INSERT INTO admin_users(user_id,role) VALUES ('support','support');
-    INSERT INTO auth_magic_links(id,email,token_hash,expires_at,used_at)
-      VALUES ('known','agent@example.com','fixture-hash','2026-12-01','2026-11-30');
     INSERT INTO intap_artifacts(id,public_code,status,created_at,owner_user_id) VALUES
       ('before','QWERTY22','available','2026-12-01 03:59:59',NULL),
       ('boundary','QWERTY23','available','2026-12-01T00:00:00-04:00',NULL),
@@ -84,6 +82,16 @@ try {
       VALUES (?,?,?,'2099-01-01',?)`).run(id, id, hash(id), id === 'revoked' ? '2026-12-01' : null)
   }
   db.exec(sql)
+  db.exec(`INSERT INTO commercial_activation_agents(user_id,email,changed_by,active) VALUES
+    ('revoked','revoked@example.com','root',1),
+    ('support','previous@example.com','root',1)`)
+  const emailMigration = '0164_commercial_activator_email_grants.sql'
+  const emailSql = readFileSync(`api/migrations/${emailMigration}`, 'utf8')
+  assert.equal(emailSql, readFileSync(`api/migrations-preview/${emailMigration}`, 'utf8'))
+  db.exec(emailSql)
+  assert.deepEqual(db.prepare('SELECT email FROM commercial_activation_email_grants').all().map(row => row.email),
+    ['revoked@example.com'])
+  assert.equal(db.prepare('SELECT count(*) n FROM commercial_agent_events').get().n, 2)
   const states = name => Object.fromEntries(db.prepare(`SELECT id,commercial_state FROM ${name}`).all()
     .map(row => [row.id, row.commercial_state]))
   assert.deepEqual(states('kawlink_commercial_inventory'), {
@@ -164,14 +172,28 @@ try {
   assert.equal((await action('revoked', 'kawlink', 'QWERTY23')).status, 401)
   assert.equal((await action('support', 'kawlink', 'QWERTY23')).status, 403)
   assert.equal((await grant('support', 'agent@example.com')).status, 403)
-  assert.equal((await grant('root', 'unverified@example.com')).status, 409)
-  assert.equal((await grant('root', 'agent@example.com')).status, 409)
-  db.exec("DELETE FROM users WHERE id='ambiguous'")
   for (const changed of [true, false]) {
     const res = await grant('root',' Agent@example.com ')
     assert.equal(res.status, 200)
     assert.deepEqual(await res.json(), {ok: true, data: {changed}})
   }
+  db.exec("DELETE FROM users WHERE id='ambiguous'")
+
+  assert.equal(db.prepare("SELECT count(*) n FROM users WHERE email='new-activator@example.com'").get().n,0)
+  assert.equal((await grant('root',' NEW-ACTIVATOR@example.com ')).status,200)
+  const listed = await (await req(agents,'root')).json()
+  assert.ok(listed.data.some(row => row.email==='new-activator@example.com' && row.active===1))
+  assert.equal((await action('', 'kawlink','QWERTY34')).status,401)
+  db.exec("INSERT INTO users(id,email) VALUES ('new-activator','new-activator@example.com')")
+  db.prepare(`INSERT INTO auth_sessions(id,user_id,session_hash,expires_at)
+    VALUES ('new-session','new-activator',?,'2099-01-01')`).run(hash('new-activator'))
+  assert.equal((await (await req('me/commercial-enablement/status?product=kawlink&code=QWERTY34','new-activator')).json()).data.can_enable,true)
+  assert.equal((await action('new-activator','kawlink','QWERTY34')).status,200)
+  assert.equal((await grant('root','new-activator@example.com','revoke')).status,200)
+  assert.equal((await action('new-activator','kawlink','QWERTY24')).status,403)
+  assert.equal((await grant('root','never-registered@example.com')).status,200)
+  assert.equal((await grant('root','never-registered@example.com','revoke')).status,200)
+  db.exec("DELETE FROM kawlink_commercial_enablements WHERE artifact_id='race'")
   assert.equal((await req(agents, 'agent')).status, 403)
   assert.equal((await req(agents, 'root')).status, 200)
   assert.equal((await req(agents, 'root', {email: 'agent@example.com', action: 'revoke'}, 'text/plain')).status, 415)
@@ -195,15 +217,15 @@ try {
 
   beforeBatch = () => db.exec(`UPDATE intap_artifacts SET status='suspended' WHERE id='race'`)
   assert.equal((await action('agent','kawlink','QWERTY34')).status, 409)
-  beforeBatch = () => db.exec(`UPDATE commercial_activation_agents SET active=0,changed_by='root' WHERE user_id='agent'`)
+  beforeBatch = () => db.exec(`UPDATE commercial_activation_email_grants SET active=0,changed_by='root' WHERE email='agent@example.com'`)
   assert.equal((await action('agent','kawlink','QWERTY24')).status, 403)
   assert.equal((await grant('root','agent@example.com','revoke')).status, 200)
   assert.equal(states('kawlink_commercial_inventory').boundary, 'enabled')
   assert.equal(db.prepare("SELECT status FROM intap_artifacts WHERE id='boundary'").get().status, 'available')
   assert.equal(db.prepare("SELECT status FROM medical_access_codes WHERE id='boundary'").get().status, 'available')
-  assert.deepEqual(db.prepare('SELECT action FROM commercial_agent_events ORDER BY id').all().map(row => row.action), ['grant','revoke'])
+  assert.deepEqual(db.prepare("SELECT action FROM commercial_activation_email_events WHERE email='agent@example.com' ORDER BY id").all().map(row => row.action), ['grant','revoke'])
   assert.deepEqual(db.prepare('SELECT product FROM commercial_enablement_events ORDER BY id').all().map(row => row.product),
-    ['kawlink','kawmed','kawmed_master'])
+    ['kawlink','kawlink','kawmed','kawmed_master'])
   db.exec(`CREATE TRIGGER reject_audit BEFORE INSERT ON commercial_enablement_events
     WHEN NEW.device_id='after' BEGIN SELECT RAISE(ABORT,'fixture_audit_failure'); END;`)
   const logError = console.error
@@ -215,7 +237,7 @@ try {
   }
   assert.equal(states('kawlink_commercial_inventory').after, 'pending')
   db.exec("DELETE FROM intap_artifacts WHERE id='boundary'")
-  assert.equal(db.prepare('SELECT count(*) n FROM commercial_enablement_events').get().n, 3)
+  assert.equal(db.prepare('SELECT count(*) n FROM commercial_enablement_events').get().n, 4)
   console.log('PASS GATE-01: Worker HTTP, corte UTC, SQL local, autoridad, idempotencia y auditoría')
   db.exec('DROP TRIGGER reject_audit')
   const continuity = '0162_commercial_master_continuity.sql'

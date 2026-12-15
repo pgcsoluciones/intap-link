@@ -35,24 +35,12 @@ const actorQuery = `WITH actor AS (
     EXISTS(SELECT 1 FROM admin_users au WHERE au.user_id=u.id AND au.role='super_admin')
     OR lower(u.email) IN (SELECT value FROM json_each(?))
   ) AS is_admin, EXISTS(
-    SELECT 1 FROM commercial_activation_agents g
-    WHERE g.user_id=u.id AND g.active=1 AND g.email=lower(trim(u.email))
+    SELECT 1 FROM commercial_activation_email_grants g
+    WHERE g.active=1 AND g.email=lower(trim(u.email))
   ) AS is_agent
   FROM auth_sessions s JOIN users u ON u.id=s.user_id
   WHERE s.session_hash=? AND s.revoked_at IS NULL AND s.expires_at>datetime('now')
 )`
-
-const verifiedGrantTarget = `
-  SELECT u.id AS user_id, lower(trim(u.email)) AS email FROM users u
-  WHERE lower(trim(u.email))=? AND (SELECT count(*) FROM users WHERE lower(trim(email))=lower(trim(u.email)))=1
-  AND (
-    EXISTS(SELECT 1 FROM auth_magic_links ml WHERE ml.email=lower(trim(u.email)) AND ml.used_at IS NOT NULL)
-    OR EXISTS(SELECT 1 FROM account_verification_challenges v WHERE v.user_id=u.id
-      AND v.email=lower(trim(u.email)) AND v.purpose='email_new' AND v.consumed_at IS NOT NULL)
-  )`
-
-const revokeTarget = `
-  SELECT g.user_id, g.email FROM commercial_activation_agents g WHERE g.email=?`
 
 export function registerCommercialEnablementRoutes<E extends CommercialEnv>(
   app: Hono<E>,
@@ -155,14 +143,12 @@ export function registerCommercialEnablementRoutes<E extends CommercialEnv>(
     const session = await authority(c)
     if (!session) return c.json({ ok: false, error: 'Inicia sesión para continuar.' }, 401)
     const result = await session.db.prepare(`${actorQuery}
-      SELECT a.is_admin, g.email, g.user_id,
-        CASE WHEN g.active=1 AND g.email=lower(trim(u.email)) THEN 1 ELSE 0 END AS active
-      FROM actor a LEFT JOIN commercial_activation_agents g ON a.is_admin=1
-      LEFT JOIN users u ON u.id=g.user_id
+      SELECT a.is_admin, g.email, g.active
+      FROM actor a LEFT JOIN commercial_activation_email_grants g ON a.is_admin=1
       ORDER BY g.email`).bind(...session.bindings).all()
     if (!result.results.length) return c.json({ ok: false, error: 'Inicia sesión para continuar.' }, 401)
     if (!result.results[0].is_admin) return c.json({ ok: false, error: 'Se requiere Super Admin.' }, 403)
-    const data = result.results.filter(row => row.user_id).map(({ email, active, user_id }) => ({ email, active, user_id }))
+    const data = result.results.filter(row => row.email).map(({ email, active }) => ({ email, active }))
     return c.json({ ok: true, data })
   })
 
@@ -179,25 +165,20 @@ export function registerCommercialEnablementRoutes<E extends CommercialEnv>(
       return c.json({ ok: false, error: 'Indica un correo y una acción válidos.' }, 422)
     }
     const { db, bindings } = session
-    const target = grant ? verifiedGrantTarget : revokeTarget
     const mutation = grant
-      ? `INSERT INTO commercial_activation_agents(user_id,email,changed_by,active)
-         SELECT t.user_id,t.email,a.id,1 FROM target t CROSS JOIN actor a
-         WHERE a.is_admin=1 AND t.user_id<>a.id
-         ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,changed_by=excluded.changed_by,active=1
-         WHERE commercial_activation_agents.email<>excluded.email OR commercial_activation_agents.active=0`
-      : `UPDATE commercial_activation_agents SET active=0,changed_by=(SELECT id FROM actor)
-         WHERE active=1 AND user_id IN (SELECT user_id FROM target) AND EXISTS(SELECT 1 FROM actor WHERE is_admin=1)`
-    const [write, result] = await db.batch<{ is_admin: number; user_id: string | null }>([
-      db.prepare(`${actorQuery}, target AS (${target}) ${mutation}`).bind(...bindings, email),
-      db.prepare(`${actorQuery}, target AS (${target})
-        SELECT a.is_admin,t.user_id FROM actor a LEFT JOIN target t ON a.is_admin=1 AND (?=0 OR t.user_id<>a.id) LIMIT 1`)
-        .bind(...bindings, email, Number(grant)),
+      ? `INSERT INTO commercial_activation_email_grants(email,changed_by,active)
+         SELECT ?,a.id,1 FROM actor a WHERE a.is_admin=1
+         ON CONFLICT(email) DO UPDATE SET changed_by=excluded.changed_by,active=1
+         WHERE commercial_activation_email_grants.active=0`
+      : `UPDATE commercial_activation_email_grants SET active=0,changed_by=(SELECT id FROM actor)
+         WHERE email=? AND active=1 AND EXISTS(SELECT 1 FROM actor WHERE is_admin=1)`
+    const [write, result] = await db.batch<{ is_admin: number }>([
+      db.prepare(`${actorQuery} ${mutation}`).bind(...bindings, email),
+      db.prepare(`${actorQuery} SELECT is_admin FROM actor`).bind(...bindings),
     ])
     const row = result.results[0]
     if (!row) return c.json({ ok: false, error: 'Inicia sesión para continuar.' }, 401)
     if (!row.is_admin) return c.json({ ok: false, error: 'Se requiere Super Admin.' }, 403)
-    if (!row.user_id) return c.json({ ok: false, error: 'El correo no corresponde a una cuenta elegible para esta acción.' }, 409)
     return c.json({ ok: true, data: { changed: write.meta.changes > 0 } })
   })
 }

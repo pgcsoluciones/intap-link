@@ -4,7 +4,7 @@ import { apiGet, apiPost } from '../../lib/api'
 
 type Product = 'kawlink' | 'kawmed' | 'kawmed_master'
 type Status = { state: string; can_enable: boolean; can_block: boolean }
-type Agent = { user_id: string; email: string; active: number }
+type Agent = { email: string; active: number }
 const route = '/me/commercial-enablement'
 const agentRoute = '/superadmin/commercial-enablement/agents'
 const button = 'min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold disabled:opacity-50'
@@ -113,13 +113,13 @@ export function CommercialAgents() {
     <h2 className="text-lg font-black">Activadores comerciales</h2>
     <form className="flex flex-wrap items-end gap-2" onSubmit={submit}>
       <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-semibold">
-        Correo de la cuenta verificada
+        Correo autorizado
         <input className="min-h-11 w-full rounded-xl border border-slate-300 px-3" type="email" required value={email} onChange={event => setEmail(event.target.value)} />
       </label>
       <button className={button} disabled={busy}>Asignar activador</button>
     </form>
     <ul className="space-y-2">{agents.filter(agent => agent.active).map(agent =>
-      <li key={agent.user_id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+      <li key={agent.email} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
         <span className="break-all text-sm">{agent.email}</span>
         <button type="button" className={button} disabled={busy} onClick={() => {
           if (window.confirm('¿Retirar el permiso de activación?')) void update('revoke', agent.email)
