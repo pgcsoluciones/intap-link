@@ -24,6 +24,7 @@ pattern = "api.intaprd.com"
 custom_domain = true
 
 [vars]
+COMMERCIAL_GATE_ENFORCED = "1"
 ENVIRONMENT = "production"
 APP_URL = "https://app.intaprd.com"
 API_URL = "https://intaprd.com"

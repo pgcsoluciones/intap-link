@@ -126,6 +126,7 @@ try {
         bind(...params) { args = params; return this },
         async all() { return { results: db.prepare(query).all(...args) } },
         async first() { return db.prepare(query).get(...args) ?? null },
+        async run() { return this.execute() },
         execute() {
           const stmt = db.prepare(query)
           if (stmt.columns().length) return { results: stmt.all(...args), meta: { changes: 0 } }
@@ -148,13 +149,13 @@ try {
       }
     },
   }
-  const req = (path, user, body, contentType = 'application/json') => worker.fetch(
+  const req = (path, user, body, contentType = 'application/json', gate = '') => worker.fetch(
     new Request('https://app.preview.intaprd.com/api/v1/' + path, {
       method: body ? 'POST' : 'GET',
-      headers: { Cookie: user ? `intap_preview_session_id=${user}` : '', 'Content-Type': contentType },
+      headers: { Cookie: user ? `intap_preview_session_id=${user}; intap_preview_scan_activation_v2=existing-intent` : '', 'Content-Type': contentType },
       body: body ? JSON.stringify(body) : undefined,
     }),
-    { DB: adapter, ENVIRONMENT: 'preview', ADMIN_EMAILS: 'root@example.com' },
+    { DB: adapter, ENVIRONMENT: 'preview', COMMERCIAL_GATE_ENFORCED: gate, ADMIN_EMAILS: 'root@example.com' },
   )
   const agents = 'superadmin/commercial-enablement/agents'
   const action = (user, product, code) => req('me/commercial-enablement/enable', user, {product, code})
@@ -216,6 +217,144 @@ try {
   db.exec("DELETE FROM intap_artifacts WHERE id='boundary'")
   assert.equal(db.prepare('SELECT count(*) n FROM commercial_enablement_events').get().n, 3)
   console.log('PASS GATE-01: Worker HTTP, corte UTC, SQL local, autoridad, idempotencia y auditoría')
+  db.exec('DROP TRIGGER reject_audit')
+  const continuity = '0162_commercial_master_continuity.sql'
+  const continuitySql = readFileSync(`api/migrations/${continuity}`, 'utf8')
+  assert.equal(continuitySql, readFileSync(`api/migrations-preview/${continuity}`, 'utf8'))
+  db.exec(continuitySql)
+  assert.equal(states('kawlink_commercial_inventory').master, 'linked')
+  db.exec(`
+    ALTER TABLE profiles ADD COLUMN user_id TEXT;
+    ALTER TABLE profiles ADD COLUMN slug TEXT;
+    ALTER TABLE profiles ADD COLUMN name TEXT;
+    ALTER TABLE profiles ADD COLUMN template_data TEXT;
+    ALTER TABLE profiles ADD COLUMN is_active INTEGER DEFAULT 1;
+    ALTER TABLE profiles ADD COLUMN is_published INTEGER DEFAULT 1;
+    ALTER TABLE profiles ADD COLUMN bio TEXT;
+    ALTER TABLE profiles ADD COLUMN category TEXT;
+    ALTER TABLE profiles ADD COLUMN subcategory TEXT;
+    ALTER TABLE profiles ADD COLUMN theme_id TEXT;
+    ALTER TABLE profiles ADD COLUMN layout_id TEXT;
+    ALTER TABLE profiles ADD COLUMN free_palette_id TEXT;
+    ALTER TABLE profiles ADD COLUMN avatar_url TEXT;
+    ALTER TABLE profiles ADD COLUMN hero_url TEXT;
+    ALTER TABLE team_members ADD COLUMN user_id TEXT;
+    ALTER TABLE team_members ADD COLUMN team_id TEXT;
+    ALTER TABLE team_members ADD COLUMN status TEXT;
+    ALTER TABLE team_members ADD COLUMN admin_role TEXT;
+    ALTER TABLE team_members ADD COLUMN joined_at TEXT;
+    ALTER TABLE medical_profiles ADD COLUMN user_id TEXT;
+    ALTER TABLE medical_profiles ADD COLUMN slug TEXT;
+  `)
+  db.exec(`
+    ALTER TABLE medical_profiles ADD COLUMN name TEXT;
+    ALTER TABLE medical_profiles ADD COLUMN specialty TEXT;
+    ALTER TABLE medical_profiles ADD COLUMN email TEXT;
+    ALTER TABLE medical_profiles ADD COLUMN status TEXT;
+    ALTER TABLE medical_profiles ADD COLUMN created_at TEXT;
+    ALTER TABLE medical_profiles ADD COLUMN updated_at TEXT;
+    CREATE TABLE artifact_display_identifiers(artifact_id TEXT PRIMARY KEY, display_code TEXT);
+    CREATE TABLE medical_display_identifiers(medical_code_id TEXT PRIMARY KEY, display_code TEXT);
+  `)
+  for (const file of ['0028_artifact_activation_intents.sql','0047_team_workspaces.sql','0156_artifact_base_kits.sql','0158_artifact_inventory_trace.sql']) {
+    db.exec(readFileSync(`api/migrations/${file}`, 'utf8'))
+  }
+  db.exec(`
+    INSERT INTO profiles(id,user_id,slug,name) VALUES ('master-p','root','team-qa','Team QA'),('live-p','agent','live-profile','Live');
+    UPDATE intap_artifacts SET profile_id='live-p' WHERE id='linked';
+    INSERT INTO artifact_base_kits(artifact_id) VALUES('linked'),('after'),('master');
+    INSERT INTO team_workspaces(id,master_profile_id,owner_user_id) VALUES('team-w','master-p','root');
+    INSERT INTO team_link_codes(id,team_id,code,expires_at) VALUES('team-code','team-w','ABC123','2099-01-01');
+    INSERT INTO artifact_activation_codes(id,artifact_id,activation_code_hash)
+      VALUES ('after-ac','after','only-fixture'),('before-ac','before','legacy-fixture'),('sp-ac','sponsored','sponsor-fixture');
+    INSERT INTO sponsor_tenants(id,name,slug,contact_email) VALUES ('medical-qa','QA','medical-qa','support@example.com');
+    INSERT INTO medical_sponsor_masters(id,sponsor_id,master_code,created_at)
+      VALUES ('med-master-qa','medical-qa','MEDM-ABC-222','2026-12-01T04:00:00Z');
+    INSERT INTO medical_access_codes(id,code,created_at) VALUES ('med-code-qa','MED-ABC-225','2026-12-01T04:00:00Z');
+    UPDATE sponsored_profiles SET username='published-master',status='published' WHERE id='sp';
+  `)
+  db.prepare(`INSERT INTO artifact_activation_intents(id,intent_hash,artifact_id,activation_code_id,expires_at)
+    VALUES('old-intent',?,'after','after-ac','2099-01-01')`).run(hash('existing-intent'))
+
+  const gateReq = (path, user, body) => req(path, user, body, 'application/json', '1')
+  async function assertBlocked(path, user, body) {
+    const response = await gateReq(path, user, body)
+    assert.equal(response.status, 409, path)
+    assert.equal((await response.json()).code, 'commercial_enablement_required', path)
+  }
+
+  const pending = { public_code: 'QWERTY24' }
+  for (const path of ['public/artifacts/scan/status','public/artifacts/scan/start','public/artifacts/identify']) {
+    await assertBlocked(path, null, pending)
+  }
+  await assertBlocked('public/artifacts/bk-QWERTY24/resolve')
+  await assertBlocked('me/artifacts/activation/intent', 'agent')
+  await assertBlocked('me/artifacts/scan/pending', 'agent')
+  await assertBlocked('me/artifacts/scan/confirm', 'agent', {...pending,confirm_account:true,confirm_email:'agent@example.com'})
+  await assertBlocked('public/team/code/inspect', null, { ...pending,code:'ABC123' })
+  await assertBlocked('public/team/code/inspect-v2', null, { ...pending,code:'ABC123' })
+  await assertBlocked('me/team/codes/team-code/reserve', 'root', pending)
+  await assertBlocked('me/team/corporate/prepare?team_code=ABC123&public_code=QWERTY24', 'root')
+  await assertBlocked('me/team/corporate/assign', 'root', { ...pending,team_code:'ABC123',name:'QA',role_title:'QA' })
+  await assertBlocked('public/artifacts/scan/status', null, {public_code:'QWERTY32'})
+  await assertBlocked('me/sponsored-profile/claim','unverified',{
+    public_code:'QWERTY32',confirm_account:true,confirm_email:'unverified@example.com',consent_accepted:true,consent_version:'sponsored-v1.1-2026-09-17',
+  })
+  const oldMaster = await gateReq('public/artifacts/scan/status', null, {public_code:'QWERTY29'})
+  assert.equal((await oldMaster.json()).state, 'sponsored_master_public')
+  db.exec(`
+    INSERT INTO intap_artifacts(id,public_code,created_at) VALUES('replacement','QWERTY36','2026-12-02 04:00:00');
+    INSERT INTO sponsor_artifacts(sponsor_id,artifact_id,artifact_role) VALUES('s','replacement','master');
+    UPDATE sponsor_tenants SET master_artifact_id='replacement' WHERE id='s';
+  `)
+  assert.equal(states('kawlink_commercial_inventory').replacement, 'pending')
+  const displacedMaster = await gateReq('public/artifacts/scan/status', null, {public_code:'QWERTY29'})
+  assert.equal((await displacedMaster.json()).state, 'blocked')
+  await assertBlocked('public/artifacts/scan/status', null, {public_code:'QWERTY36'})
+  await assertBlocked('me/sponsored/master-claim','agent',{
+    public_code:'QWERTY36',confirm_account:true,confirm_email:'agent@example.com',
+  })
+
+  const medical = {code:'MED-ABC-225',confirm_account:true,confirm_email:'unverified@example.com'}
+  await assertBlocked('public/kawmed/claim/MED-ABC-225')
+  await assertBlocked('me/kawmed/claim-check/MED-ABC-225','unverified')
+  await assertBlocked('me/kawmed/claim','unverified',medical)
+  const medicalMaster = {code:'MEDM-ABC-222',confirm_account:true,confirm_email:'support@example.com'}
+  await assertBlocked('public/kawmed-master/MEDM-ABC-222')
+  await assertBlocked('me/kawmed-master/access/MEDM-ABC-222','support')
+  await assertBlocked('me/kawmed-master/claim','support',medicalMaster)
+
+  assert.equal((await gateReq('public/artifacts/bk-QWERTY25/resolve')).status, 200)
+  assert.equal((await gateReq('public/artifacts/identify', null, {public_code:'QWERTY22'})).status, 200)
+  assert.equal((await gateReq('public/kawmed/claim/MED-ABC-222')).status, 200)
+  assert.equal((await action('root','kawlink','QWERTY24')).status, 200)
+  assert.equal((await gateReq('public/artifacts/identify', null, pending)).status, 200)
+  assert.equal((await gateReq('me/team/codes/team-code/reserve','root',pending)).status, 200)
+  db.exec("UPDATE team_link_codes SET artifact_id=NULL WHERE id='team-code'")
+  beforeBatch = () => db.exec("DELETE FROM kawlink_commercial_enablements WHERE artifact_id='after'")
+  await assertBlocked('public/artifacts/scan/start', 'agent', pending)
+  assert.equal(db.prepare("SELECT status FROM artifact_activation_intents WHERE id='old-intent'").get().status,'active')
+  assert.equal((await action('root','kawlink','QWERTY24')).status, 200)
+  const scan = await gateReq('public/artifacts/scan/start', 'agent', pending)
+  assert.equal(scan.status, 200)
+  assert.match(scan.headers.get('set-cookie'), /intap_preview_scan_activation_v2=/)
+
+  // Simulate a decision changing after preflight but before the transaction.
+  assert.equal((await action('root','kawmed','MED-ABC-225')).status, 200)
+  beforeBatch = () => db.exec("DELETE FROM kawmed_code_commercial_enablements WHERE code_id='med-code-qa'")
+  try {
+    console.error = () => {}
+    assert.equal((await gateReq('me/kawmed/claim','unverified',medical)).status, 409)
+  } finally {
+    console.error = logError
+  }
+  assert.equal(db.prepare("SELECT count(*) n FROM medical_profiles WHERE user_id='unverified'").get().n,0)
+  assert.equal((await action('root','kawmed','MED-ABC-225')).status, 200)
+  assert.equal((await gateReq('me/kawmed/claim','unverified',medical)).status, 201)
+  assert.equal((await action('root','kawmed_master','MEDM-ABC-222')).status, 200)
+  assert.equal((await gateReq('me/kawmed-master/claim','support',medicalMaster)).status, 201)
+  assert.equal((await gateReq('me/kawmed-master/claim','support',medicalMaster)).status, 201)
+  console.log('PASS GATE-02: rutas HTTP, continuidad Master, QR/BK, Team y reclamos KawMed')
 } finally {
   db.close()
   rmSync(dir, { recursive: true, force: true })

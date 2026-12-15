@@ -1,3 +1,4 @@
+import { commercialBlock, commerciallyBlocked } from './commercial-activation-guard'
 import app from './index'
 import { resolveClassicEditorProfile } from './intap-active-account'
 import { cookieNames } from './lib/cookies'
@@ -141,6 +142,8 @@ app.post('/api/v1/public/team/code/inspect', async (c:any)=>{
   if(String((row as any).status)==='expired')return c.json({ok:false,error:'Este código caducó. Solicita uno nuevo al administrador Team.'},410)
   if(String((row as any).status)==='disabled')return c.json({ok:false,error:'Este código está desactivado. Solicita al administrador Team que lo reactive.'},409)
   if(!(row as any).artifact_id || (row as any).artifact_owner_user_id || !['available','unassigned'].includes(String((row as any).artifact_status||'')))return c.json({ok:false,error:'Este producto ya no está disponible para vincularse a un Team.'},409)
+
+  if (await commerciallyBlocked(c.env, 'kawlink', String((row as any).artifact_id), 'id')) return c.json(commercialBlock, 409)
   const activation=await c.env.DB.prepare(`SELECT id FROM artifact_activation_codes WHERE artifact_id=? AND status='active' AND (expires_at IS NULL OR expires_at>datetime('now')) ORDER BY created_at DESC LIMIT 1`).bind(String((row as any).artifact_id)).first();if(!activation)return c.json({ok:false,error:'Este producto todavía no está habilitado para activación.'},409)
   return c.json({ok:true,data:{code,team_id:String((row as any).team_id),master_name:String((row as any).master_name||'Perfil Team'),master_slug:String((row as any).master_slug||''),expires_at:String((row as any).expires_at||''),permissions:readPermissions((row as any).permissions_json)}})
 })

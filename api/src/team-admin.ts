@@ -1,3 +1,4 @@
+import { commercialBlock, commerciallyBlocked, commercialClaimGuard } from './commercial-activation-guard'
 import app from './index'
 import { cookieNames } from './lib/cookies'
 
@@ -123,12 +124,23 @@ app.post('/api/v1/me/team/codes/:id/reserve', requireAuth, async (c: any) => {
 
   const artifact = await c.env.DB.prepare(`SELECT id,status,owner_user_id FROM intap_artifacts WHERE public_code=? LIMIT 1`).bind(publicCode).first()
   if (!artifact || (artifact as any).owner_user_id || !['available','unassigned'].includes(String((artifact as any).status || ''))) return c.json({ ok: false, error: 'Este producto ya fue activado o no está disponible.' }, 409)
+
+  if (await commerciallyBlocked(c.env, 'kawlink', String((artifact as any).id), 'id')) return c.json(commercialBlock, 409)
   const activation = await c.env.DB.prepare(`SELECT id FROM artifact_activation_codes WHERE artifact_id=? AND status='active' AND (expires_at IS NULL OR expires_at>datetime('now')) ORDER BY created_at DESC LIMIT 1`).bind(String((artifact as any).id)).first()
   if (!activation) return c.json({ ok: false, error: 'Este producto todavía no está habilitado para activación.' }, 409)
   const other = await c.env.DB.prepare(`SELECT id FROM team_link_codes WHERE artifact_id=? AND used_at IS NULL AND id<>? LIMIT 1`).bind(String((artifact as any).id), String((codeRow as any).id)).first()
   if (other) return c.json({ ok: false, error: 'Este producto ya está reservado para otra vinculación Team.' }, 409)
 
-  await c.env.DB.prepare(`UPDATE team_link_codes SET artifact_id=?,updated_at=datetime('now') WHERE id=? AND team_id=? AND used_at IS NULL`).bind(String((artifact as any).id), String((codeRow as any).id), access.teamId).run()
+  try {
+    const results = await c.env.DB.batch([
+      ...commercialClaimGuard(c.env, 'kawlink', String((artifact as any).id)),
+      c.env.DB.prepare(`UPDATE team_link_codes SET artifact_id=?,updated_at=datetime('now') WHERE id=? AND team_id=? AND used_at IS NULL`).bind(String((artifact as any).id), String((codeRow as any).id), access.teamId),
+    ])
+    if (Number(results[results.length - 1]?.meta.changes ?? 0) !== 1) return c.json({ok:false,error:'La reserva cambió. Vuelve a verificar el código.'},409)
+  } catch (error) {
+    console.error('[team/reserve] rejected', error)
+    return c.json({ok:false,error:'No se pudo reservar el dispositivo.'},409)
+  }
   return c.json({ ok: true, data: { public_code: publicCode, reserved: true } })
 })
 
@@ -235,6 +247,7 @@ app.post('/api/v1/public/team/code/inspect-v2', async (c: any) => {
   const otherReservation = await c.env.DB.prepare(`SELECT id FROM team_link_codes WHERE artifact_id=? AND used_at IS NULL AND id<>? LIMIT 1`).bind(String((artifact as any).id), String((invite as any).id)).first()
   if (otherReservation) return c.json({ ok: false, error: 'Este producto está reservado para otro código Team.' }, 409)
 
+  if (await commerciallyBlocked(c.env, 'kawlink', String((artifact as any).id), 'id')) return c.json(commercialBlock, 409)
   const activation = await c.env.DB.prepare(`SELECT id FROM artifact_activation_codes WHERE artifact_id=? AND status='active' AND (expires_at IS NULL OR expires_at>datetime('now')) ORDER BY created_at DESC LIMIT 1`).bind(String((artifact as any).id)).first()
   if (!activation) return c.json({ ok: false, error: 'Este producto todavía no está habilitado para activación.' }, 409)
 

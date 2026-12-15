@@ -1,3 +1,4 @@
+import { commercialBlock, commerciallyBlocked, commercialClaimGuard } from './commercial-activation-guard'
 import app from './index'
 import { cookieNames } from './lib/cookies'
 import { sponsoredMultiProfileAccess } from './sponsored-multiprofile-access'
@@ -57,6 +58,7 @@ app.post('/api/v1/me/sponsored-profile/claim',requireUser,async(c:any)=>{
   if(Number((artifact as any).is_active)!==1)return c.json({ok:false,error:'El patrocinio no está activo.'},409)
   if(String((artifact as any).sponsor_artifact_status)!=='available'||!['available','unassigned'].includes(String((artifact as any).status||'')))return c.json({ok:false,error:'Este producto ya fue activado o no está disponible.'},409)
 
+  if (await commerciallyBlocked(c.env, 'kawlink', artifactId, 'id')) return c.json(commercialBlock, 409)
   const activation=await c.env.DB.prepare(`SELECT id FROM artifact_activation_codes WHERE artifact_id=? AND status='active' AND (expires_at IS NULL OR expires_at>datetime('now')) ORDER BY created_at DESC LIMIT 1`).bind(artifactId).first()
   if(!activation)return c.json({ok:false,error:'Este producto todavía no está habilitado para activación.'},409)
 
@@ -64,6 +66,7 @@ app.post('/api/v1/me/sponsored-profile/claim',requireUser,async(c:any)=>{
   const sponsorName=clean((artifact as any).sponsor_name,160)
   try{
     await c.env.DB.batch([
+      ...commercialClaimGuard(c.env, 'kawlink', artifactId),
       c.env.DB.prepare(`INSERT INTO sponsored_profiles (id,sponsor_id,artifact_id,user_id,status,profile_role,consent_version,consent_accepted_at,consent_sponsor_name) VALUES (?,CASE WHEN (?=1 OR (NOT EXISTS(SELECT 1 FROM profiles WHERE user_id=?) AND NOT EXISTS(SELECT 1 FROM medical_profiles WHERE user_id=?))) THEN ? ELSE NULL END,?,?,'draft','beneficiary',?,datetime('now'),?)`).bind(profileId,multiProfileAllowed?1:0,userId,userId,String((artifact as any).sponsor_id),artifactId,userId,CONSENT_VERSION,sponsorName),
       c.env.DB.prepare(`UPDATE sponsor_artifacts SET status='activated',beneficiary_user_id=?,sponsored_profile_id=?,activated_at=datetime('now') WHERE artifact_id=? AND status='available'`).bind(userId,profileId,artifactId),
       c.env.DB.prepare(`UPDATE intap_artifacts SET status='activated',owner_user_id=?,activated_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status IN ('available','unassigned')`).bind(userId,artifactId),

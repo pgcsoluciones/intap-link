@@ -1,3 +1,4 @@
+import { commercialBlock, commerciallyBlocked, commercialClaimGuard } from './commercial-activation-guard'
 import app from './index'
 import { requireSuperAdmin } from './lib/admin-auth'
 import { cookieNames } from './lib/cookies'
@@ -98,6 +99,9 @@ app.get('/api/v1/public/kawmed-master/:code',async(c:any)=>{
     FROM medical_sponsor_masters msm JOIN sponsor_tenants st ON st.id=msm.sponsor_id
     WHERE msm.master_code=? LIMIT 1`).bind(code).first()
   if(!row)return c.json({ok:false,error:'Master KawMed no encontrado.'},404)
+  if (String((row as any).status) === 'available' && await commerciallyBlocked(c.env, 'kawmed_master', code, 'code')) {
+    return c.json(commercialBlock, 409)
+  }
   return c.json({ok:true,data:{master_code:String((row as any).master_code),status:String((row as any).status),sponsor_id:String((row as any).sponsor_id),sponsor_name:String((row as any).sponsor_name||''),logo_url:String((row as any).logo_url||'')}})
 })
 
@@ -109,6 +113,9 @@ app.get('/api/v1/me/kawmed-master/access/:code',requireUser,async(c:any)=>{
     FROM medical_sponsor_masters msm JOIN sponsor_tenants st ON st.id=msm.sponsor_id
     WHERE msm.master_code=? LIMIT 1`).bind(code).first()
   if(!master)return c.json({ok:false,error:'Master KawMed no encontrado.'},404)
+  if (String((master as any).status) === 'available' && await commerciallyBlocked(c.env, 'kawmed_master', code, 'code')) {
+    return c.json(commercialBlock, 409)
+  }
   const user=await c.env.DB.prepare('SELECT email FROM users WHERE id=? LIMIT 1').bind(userId).first()
   const accountEmail=String((user as any)?.email||'').trim().toLowerCase()
   const sponsorEmail=String((master as any).contact_email||'').trim().toLowerCase()
@@ -146,6 +153,9 @@ app.post('/api/v1/me/kawmed-master/claim',requireUser,async(c:any)=>{
   const claimedBy=String((master as any).claimed_by_user_id||'')
   if(String((master as any).status)==='claimed'&&claimedBy&&claimedBy!==userId)return c.json({ok:false,error:'Este Master KawMed ya fue activado por otra cuenta.'},409)
 
+  if (String((master as any).status) === 'available' && await commerciallyBlocked(c.env, 'kawmed_master', code, 'code')) {
+    return c.json(commercialBlock, 409)
+  }
   const user=await c.env.DB.prepare('SELECT email FROM users WHERE id=? LIMIT 1').bind(userId).first()
   const accountEmail=String((user as any)?.email||'').trim().toLowerCase()
   const sponsorEmail=String((master as any).contact_email||'').trim().toLowerCase()
@@ -162,10 +172,22 @@ app.post('/api/v1/me/kawmed-master/claim',requireUser,async(c:any)=>{
     return c.json({ok:false,error:'Este Master debe activarse con el correo propietario registrado para el patrocinador.',code:'kawmed_master_wrong_account'},403)
   }
 
-  await c.env.DB.batch([
-    c.env.DB.prepare(`INSERT INTO sponsor_members(sponsor_id,user_id,role,status,created_at) VALUES(?,?,'owner','active',datetime('now')) ON CONFLICT(sponsor_id,user_id) DO UPDATE SET role='owner',status='active'`).bind(sponsorId,userId),
-    c.env.DB.prepare(`UPDATE medical_sponsor_masters SET status='claimed',claimed_by_user_id=?,claimed_at=COALESCE(claimed_at,datetime('now')),updated_at=datetime('now') WHERE id=?`).bind(userId,String((master as any).id||'')),
-  ])
+  try {
+    await c.env.DB.batch([
+      ...commercialClaimGuard(c.env, 'kawmed_master', String((master as any).id), true),
+      c.env.DB.prepare(`SELECT CASE WHEN EXISTS (
+        SELECT 1 FROM medical_sponsor_masters msm JOIN sponsor_tenants st ON st.id=msm.sponsor_id
+        WHERE msm.id=? AND msm.sponsor_id=? AND st.is_active=1
+          AND ((msm.status='available' AND msm.claimed_by_user_id IS NULL)
+            OR (msm.status='claimed' AND msm.claimed_by_user_id=?))
+      ) THEN 1 ELSE json('KAWMED_MASTER_CLAIM_CONFLICT') END`).bind(String((master as any).id), sponsorId, userId),
+      c.env.DB.prepare(`INSERT INTO sponsor_members(sponsor_id,user_id,role,status,created_at) VALUES(?,?,'owner','active',datetime('now')) ON CONFLICT(sponsor_id,user_id) DO UPDATE SET role='owner',status='active'`).bind(sponsorId,userId),
+      c.env.DB.prepare(`UPDATE medical_sponsor_masters SET status='claimed',claimed_by_user_id=?,claimed_at=COALESCE(claimed_at,datetime('now')),updated_at=datetime('now') WHERE id=?`).bind(userId,String((master as any).id||'')),
+    ])
+  } catch (error) {
+    console.error('[kawmed-master/claim] atomic batch rejected',error)
+    return c.json({ok:false,error:'El estado del Master KawMed cambió durante la activación.'},409)
+  }
   if(authorizedSpecial)await setSponsorContext(c,userId,sponsorId)
   return c.json({ok:true,data:{sponsor_id:sponsorId,sponsor_name:String((master as any).sponsor_name||''),next_url:'/admin/sponsor/kawmed'}},201)
 })
@@ -304,6 +326,9 @@ app.get('/api/v1/public/kawmed/claim/:code',async(c:any)=>{
     FROM medical_access_codes mac LEFT JOIN medical_display_identifiers mdi ON mdi.medical_code_id=mac.id LEFT JOIN medical_sponsor_programs p ON p.id=mac.program_id LEFT JOIN sponsor_tenants st ON st.id=p.sponsor_id
     WHERE mac.code=? LIMIT 1`).bind(code).first()
   if(!row)return c.json({ok:false,error:'Código MED no encontrado.'},404)
+  if (String((row as any).status) === 'available' && await commerciallyBlocked(c.env, 'kawmed', code, 'code')) {
+    return c.json(commercialBlock, 409)
+  }
   return c.json({ok:true,data:{code,display_code:String((row as any).display_code||''),status:String((row as any).status),sponsored:Boolean((row as any).program_name),program_name:String((row as any).program_name||''),sponsor_name:String((row as any).sponsor_name||'')}})
 })
 
@@ -318,6 +343,9 @@ app.get('/api/v1/me/kawmed/claim-check/:code',requireUser,async(c:any)=>{
   const sponsored=await c.env.DB.prepare("SELECT id FROM sponsored_profiles WHERE user_id=? LIMIT 1").bind(userId).first()
   const codeRow=await c.env.DB.prepare('SELECT status,claimed_by_user_id,medical_profile_id FROM medical_access_codes WHERE code=? LIMIT 1').bind(code).first()
   if(!codeRow)return c.json({ok:false,error:'Código MED no encontrado.'},404)
+  if (String((codeRow as any).status) === 'available' && await commerciallyBlocked(c.env, 'kawmed', code, 'code')) {
+    return c.json(commercialBlock, 409)
+  }
   const special=email===SPONSORED_MULTIPROFILE_AUTHORIZED_EMAIL
   const existingLink=Boolean(link||sponsored)
   const codeOwned=String((codeRow as any).status)==='claimed'&&String((codeRow as any).claimed_by_user_id||'')===userId
@@ -348,6 +376,8 @@ app.post('/api/v1/me/kawmed/claim',requireUser,async(c:any)=>{
     WHERE mac.code=? LIMIT 1`).bind(code).first()
   if(!access)return c.json({ok:false,error:'Código MED no encontrado.'},404)
   if(String((access as any).status)!=='available')return c.json({ok:false,error:'Este código MED ya fue utilizado o está inactivo.'},409)
+
+  if (await commerciallyBlocked(c.env, 'kawmed', code, 'code')) return c.json(commercialBlock, 409)
   if(String((access as any).program_id||'')){
     if(Number((access as any).program_enabled)!==1)return c.json({ok:false,error:'El programa patrocinado de este código está pausado.'},409)
     if(Number((access as any).sponsor_active)!==1)return c.json({ok:false,error:'El patrocinador de este código no está activo.'},409)
@@ -395,9 +425,10 @@ app.post('/api/v1/me/kawmed/claim',requireUser,async(c:any)=>{
         profileId,sponsorId,programId,String((access as any).vademecum_url||''),String((access as any).vademecum_label||'Ver vademécum')
     ))
   }
+  const commercialGuard = commercialClaimGuard(c.env, 'kawmed', String((access as any).id))
   try{
-    const results=await c.env.DB.batch(statements)
-    const claimResult=results[created?2:1]
+    const results=await c.env.DB.batch([...commercialGuard, ...statements])
+    const claimResult=results[commercialGuard.length + (created ? 2 : 1)]
     if(Number((claimResult as any)?.meta?.changes||0)!==1){
       // The assertion and update are in one transaction; this is an invariant
       // violation and should never be treated as a successful activation.

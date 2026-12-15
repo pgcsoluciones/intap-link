@@ -1,3 +1,4 @@
+import { commercialBlock, commerciallyBlocked, commercialClaimGuard } from './commercial-activation-guard'
 import app from './index'
 import { cookieNames } from './lib/cookies'
 import { syncTeamMemberFromMaster } from './team-master-sync'
@@ -99,6 +100,9 @@ async function validateCodeForTeam(c: any, teamId: string, code: string, publicC
   if (String((row as any).status) === 'disabled') return { error: 'Este código Team está desactivado.', status: 409 }
   if (String((row as any).status) === 'expired' || String((row as any).expires_at || '') <= new Date().toISOString().replace('T',' ').slice(0,19)) return { error: 'Este código Team caducó. Reactívalo o genera uno nuevo.', status: 410 }
   if ((row as any).artifact_owner_user_id || !['available','unassigned'].includes(String((row as any).artifact_status || '')) || !(row as any).activation_code_id) return { error: 'Este dispositivo ya no está disponible para vinculación.', status: 409 }
+  if (await commerciallyBlocked(c.env, 'kawlink', String((row as any).artifact_id), 'id')) {
+    return {...commercialBlock, status:409}
+  }
   return { row }
 }
 
@@ -159,7 +163,7 @@ app.get('/api/v1/me/team/corporate/prepare', requireAuth, async (c: any) => {
   const code = normalizeCode(c.req.query('team_code'))
   const publicCode = normalizeCode(c.req.query('public_code'))
   const validated: any = await validateCodeForTeam(c, String((team as any).id), code, publicCode)
-  if (validated.error) return c.json({ ok: false, error: validated.error }, validated.status)
+  if (validated.error) return c.json({ ok: false, error: validated.error, code: validated.code }, validated.status)
   return c.json({ ok: true, data: {
     team_id: String((team as any).id),
     team_name: String((team as any).name || (team as any).master_name || 'Mi Team'),
@@ -187,7 +191,7 @@ app.post('/api/v1/me/team/corporate/assign', requireAuth, async (c: any) => {
   if (!name || !roleTitle) return c.json({ ok: false, error: 'Nombre y cargo son obligatorios para preparar el perfil Team.' }, 400)
 
   const validated: any = await validateCodeForTeam(c, String((team as any).id), code, publicCode)
-  if (validated.error) return c.json({ ok: false, error: validated.error }, validated.status)
+  if (validated.error) return c.json({ ok: false, error: validated.error, code: validated.code }, validated.status)
   const invite = validated.row as any
   const permissions = readPermissions(invite.permissions_json)
   const allowed = new Set(permissions)
@@ -228,6 +232,7 @@ app.post('/api/v1/me/team/corporate/assign', requireAuth, async (c: any) => {
   // a default. Insert only the portable columns so Team assignment works across
   // both schemas without requiring a destructive/auth-schema migration.
   const statements: any[] = [
+    ...commercialClaimGuard(c.env, 'kawlink', String(invite.artifact_id)),
     c.env.DB.prepare(`INSERT INTO users(id,email) VALUES(?,?)`).bind(seatUserId,syntheticEmail),
     c.env.DB.prepare(`INSERT INTO profiles(id,user_id,slug,plan_id,theme_id,layout_id,name,bio,category,subcategory,free_palette_id,avatar_url,hero_url,template_data,is_published,created_at,updated_at) VALUES(?,?,?,'free',?,?,?,?,?,?,?,?,?,?,0,datetime('now'),datetime('now'))`).bind(profileId,seatUserId,slug,String((team as any).master_theme_id || 'default'),String((team as any).master_layout_id || 'esencial'),name,String((team as any).master_bio || ''),String((team as any).master_category || ''),String((team as any).master_subcategory || ''),String((team as any).master_palette_id || ''),initialAvatar,String((team as any).master_hero_url || ''),JSON.stringify(templateData)),
     c.env.DB.prepare(`INSERT INTO profile_contact(profile_id,whatsapp,email,phone,hours,address,map_url) SELECT ?,?,?,?,mc.hours,mc.address,mc.map_url FROM (SELECT 1) seed LEFT JOIN profile_contact mc ON mc.profile_id=?`).bind(profileId,whatsapp,email,phone,String((team as any).master_profile_id)),

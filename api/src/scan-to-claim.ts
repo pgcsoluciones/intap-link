@@ -1,3 +1,4 @@
+import { commercialBlock, commerciallyBlocked, commercialClaimGuard } from './commercial-activation-guard'
 import { confirmedProduct } from './activation-confirmation'
 import { independentModalityConflict, INDEPENDENT_MODALITY_CONFLICT_SQL, LINK_MODALITY_CONFLICT } from './link-activation-modality'
 import app from './index'
@@ -132,6 +133,7 @@ app.post('/api/v1/public/artifacts/scan/start', async (c: any) => {
     return c.json({ ok: false, error: 'Este producto ya no está disponible para activación.' }, 409)
   }
 
+  if (await commerciallyBlocked(c.env, 'kawlink', String((artifact as any).id), 'id')) return c.json(commercialBlock, 409)
   const activationCode = await c.env.DB.prepare(
     `SELECT id
        FROM artifact_activation_codes
@@ -155,6 +157,7 @@ app.post('/api/v1/public/artifacts/scan/start', async (c: any) => {
 
   try {
     await c.env.DB.batch([
+      ...commercialClaimGuard(c.env, 'kawlink', artifactId),
       c.env.DB.prepare(
         `UPDATE artifact_activation_intents
             SET status = 'revoked', revoked_at = ?
@@ -168,6 +171,7 @@ app.post('/api/v1/public/artifacts/scan/start', async (c: any) => {
       ).bind(intentId, intentHash, artifactId, activationCodeId, now, now),
     ])
   } catch (error) {
+    if (await commerciallyBlocked(c.env, 'kawlink', artifactId, 'id')) return c.json(commercialBlock, 409)
     console.error('[scan/start] intent creation failed', error)
     return c.json({ ok: false, error: 'No pudimos preparar la activación. Intenta nuevamente.' }, 500)
   }
@@ -230,6 +234,8 @@ app.get('/api/v1/me/artifacts/scan/pending', requireScanAuth, async (c: any) => 
 
   const newIndependent = String(c.env.INTAPCARD_MULTI_PROFILE_ENABLED || '') === '1'
     && String((user as any)?.email || '').trim().toLowerCase() === 'intapcard@gmail.com'
+
+  if (await commerciallyBlocked(c.env, 'kawlink', String((row as any).artifact_id), 'id')) return c.json(commercialBlock, 409)
   return c.json({
     ok: true,
     data: {
@@ -274,6 +280,7 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
     return c.json({ ok: false, error: 'La activación expiró o el producto ya fue utilizado.' }, 409)
   }
 
+  if (await commerciallyBlocked(c.env, 'kawlink', String((candidate as any).artifact_id), 'id')) return c.json(commercialBlock, 409)
   const identity=await c.env.DB.prepare('SELECT email FROM users WHERE id=? LIMIT 1').bind(userId).first()
   if(!confirmedProduct(body,(identity as any)?.email,(candidate as any).public_code))return c.json({ok:false,error:'El producto o correo confirmado ya no coincide. Vuelve a escanear y verifica tu cuenta.',code:'activation_confirmation_mismatch'},403)
   let profile = await c.env.DB.prepare(
@@ -303,7 +310,7 @@ app.post('/api/v1/me/artifacts/scan/confirm', requireScanAuth, async (c: any) =>
   const activationCodeId = String((candidate as any).activation_code_id)
   const claimAt = new Date().toISOString().replace('T', ' ').replace('Z', '')
 
-  const statements: any[] = []
+  const statements = commercialClaimGuard(c.env, 'kawlink', artifactId)
   if (needsProfile) {
     statements.push(
       c.env.DB.prepare(

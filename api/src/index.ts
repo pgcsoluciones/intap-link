@@ -1,3 +1,4 @@
+import { commercialBlock, commerciallyBlocked } from './commercial-activation-guard'
 import { independentModalityConflict, INDEPENDENT_MODALITY_CONFLICT_SQL, LINK_MODALITY_CONFLICT } from './link-activation-modality'
 import { resolveOwnedSponsoredProfile } from './sponsored-profile-scope'
 import { sponsoredMultiProfileAccess } from './sponsored-multiprofile-access'
@@ -46,6 +47,7 @@ type Bindings = {
   WEB_URL?: string
   APP_URL: string
   ENVIRONMENT: string
+  COMMERCIAL_GATE_ENFORCED?: string
   ADMIN_EMAILS: string
   ADMIN_API_KEY: string
 }
@@ -793,6 +795,8 @@ app.post('/api/v1/public/artifacts/identify', async (c) => {
   if (artifact.owner_user_id || !['available', 'unassigned'].includes(String(artifact.status))) {
     return c.json({ ok: false, error: 'Este producto ya fue reclamado.' }, 409)
   }
+
+  if (await commerciallyBlocked(c.env, 'kawlink', publicCode, 'code')) return c.json(commercialBlock, 409)
   if (artifact.activation_code_status !== 'active') {
     return c.json({ ok: false, error: 'Este producto no tiene un código de activación disponible.' }, 409)
   }
@@ -982,6 +986,10 @@ app.get('/api/v1/public/artifacts/:publicCode/resolve', async (c) => {
   if (parsed.destination && !artifact.base_kit_id) {
     return c.json({ ok: false, error: 'Enlace no encontrado.' }, 404)
   }
+  if (
+    ['available', 'unassigned'].includes(String(artifact.status)) &&
+    await commerciallyBlocked(c.env, 'kawlink', publicCode, 'code', true)
+  ) return c.json(commercialBlock, 409)
   // Master ownership is accredited by sponsor membership, not a normal artifact claim.
   // Resolve complementary links only for the current, exact, published Master association.
   if (parsed.destination && artifact.base_kit_id && !artifact.profile_id && !['suspended','revoked'].includes(String(artifact.status)) && (await c.env.DB.prepare("SELECT 1 FROM artifact_inventory_classification ic JOIN intap_artifacts a ON a.id=ic.artifact_id WHERE a.public_code=? AND ic.modality='sponsor_master'").bind(publicCode).first())) {
@@ -1875,6 +1883,7 @@ me.get('/artifacts/activation/intent', async (c) => {
     })
   }
 
+  if (await commerciallyBlocked(c.env, 'kawlink', String((row as any).public_code), 'code')) return c.json(commercialBlock, 409)
   return c.json({ ok: true, data: row })
 })
 

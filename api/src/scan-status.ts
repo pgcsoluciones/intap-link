@@ -1,3 +1,4 @@
+import { commercialBlock, commerciallyBlocked } from './commercial-activation-guard'
 import app from './index'
 import { cookieNames, isPreviewEnvironment } from './lib/cookies'
 import { isPublicCodeShape } from './artifacts'
@@ -73,6 +74,9 @@ app.post('/api/v1/public/artifacts/scan/status', async (c: any) => {
 
   const artifactId = String((artifact as any).id)
   const status = String((artifact as any).status || '')
+  if (['available', 'unassigned'].includes(status)) {
+    if (await commerciallyBlocked(c.env, 'kawlink', artifactId, 'id', true)) return c.json(commercialBlock, 409)
+  }
   const productType = String((artifact as any).product_type || 'other')
   const profileSlug = String((artifact as any).profile_slug || '').trim()
   const teamMemberId = String((artifact as any).team_member_id || '')

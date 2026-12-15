@@ -82,3 +82,7 @@ Ratificar zona horaria del corte y tratamiento de entregados posteriores sin evi
 ## 13. Decisión ejecutada en GATE-01
 
 El propietario autorizó Kawlink y KawMed con persistencia nativa separada, corte `2026-12-01T04:00:00Z` y clasificación pendiente de los 42 candidatos Kawlink hasta su habilitación comercial. La equivalencia horaria y el estado de los candidatos sustituyen las decisiones pendientes de las secciones anteriores. El lote local, la auditoría de rutas y la asignación de guardas a GATE-02 se registran en [GATE-01](../handoffs/KAW-GATE-001-GATE-01-2026-12-15.md).
+
+## 14. Implementación de GATE-02
+
+Las rutas de ingreso y los lotes de asociación consultan el estado de GATE-01 a través de las vistas de cada producto. La migración `0162` preserva los Masters Link con vínculo histórico exacto y deja sujetos a habilitación sus futuros reemplazos. Los comandos de pruebas y prerrequisitos del Worker quedan en [GATE-02](../handoffs/KAW-GATE-001-GATE-02-2026-12-15.md).
