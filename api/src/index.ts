@@ -3,6 +3,7 @@ import { resolveOwnedSponsoredProfile } from './sponsored-profile-scope'
 import { sponsoredMultiProfileAccess } from './sponsored-multiprofile-access'
 import { baseKitRecords } from './base-kit-records'
 import { registerArtifactFolderRoutes } from './artifact-folders'
+import { registerCommercialEnablementRoutes } from './commercial-enablement'
 import { kitRedirectPath, isKitDestination, parseKitPublicCode, kitBaseLinks } from './kit-destinations'
 import { readIntapSelection, matchesActiveIntapTab, resolveClassicEditorProfile } from './intap-active-account'
 import { registerLinkReviewRoutes } from './reviews/link-adapter'
@@ -111,6 +112,7 @@ app.use('/api/v1/me/*', async (c:any,next:any) => {
   const blocked=[
     '/api/v1/me/account',
     '/api/v1/me/artifacts',
+    '/api/v1/me/commercial-enablement',
     '/api/v1/me/team',
     '/api/v1/me/sponsored',
     '/api/v1/me/support',
@@ -1119,6 +1121,14 @@ const SUPERADMIN_ARTIFACT_SELECT = `
 `
 
 registerArtifactFolderRoutes(app)
+registerCommercialEnablementRoutes(app, async c => {
+  try {
+    const rawSession = parseCookie(c.req.header('Cookie') || '', cookieNames(c.env).session)
+    return rawSession ? await sha256Hex(rawSession) : null
+  } catch {
+    return null
+  }
+})
 
 function artifactBatchReceipt(db: D1Database, id: string, manufacturingOnly = false) {
   return db.prepare(`

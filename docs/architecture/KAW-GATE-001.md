@@ -78,3 +78,7 @@ Al cierre documental: no cambios de código, no migraciones, no QA nuevo, no des
 
 ## 12. Decisiones y pendientes reales
 Ratificar zona horaria del corte y tratamiento de entregados posteriores sin evidencia; determinar alcance médico/master nativo y alcance de agentes si se requiere restricción adicional. No pedir al propietario datos obtenibles del repo. No volver a solicitar decisiones ya acordadas salvo contradicción concreta. Clasificación de producción todavía no ejecutada; preparar SELECT de solo lectura con esquema verificado. Completar rutas de bypass y autoridad antes de DDL. No declarar auditoría cerrada ni seguridad validada hasta obtener evidencia.
+
+## 13. Decisión ejecutada en GATE-01
+
+El propietario autorizó Kawlink y KawMed con persistencia nativa separada, corte `2026-12-01T04:00:00Z` y clasificación pendiente de los 42 candidatos Kawlink hasta su habilitación comercial. La equivalencia horaria y el estado de los candidatos sustituyen las decisiones pendientes de las secciones anteriores. El lote local, la auditoría de rutas y la asignación de guardas a GATE-02 se registran en [GATE-01](../handoffs/KAW-GATE-001-GATE-01-2026-12-15.md).
