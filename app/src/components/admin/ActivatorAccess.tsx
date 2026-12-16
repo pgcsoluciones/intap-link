@@ -81,16 +81,21 @@ export default function ActivatorAccess() {
       {state === 'enabled' && <p role="status" className="font-semibold text-emerald-800">Dispositivo habilitado. El comprador ya puede usar el mismo enlace.</p>}
       {state === 'pending' && <button type="button" className={primary} disabled={busy} onClick={() => void enable()}>Habilitar para venta</button>}
       {state === 'login' && product && code && <>
-        <form className="space-y-3" onSubmit={sendLink}>
+        <a className="block rounded-xl border border-slate-300 px-4 py-3 text-center text-sm font-bold"
+          href={'/api/v1/auth/google/start?' + new URLSearchParams({ activator_product: product, activator_code: code })}>
+          Continuar con Google
+        </a>
+  <div className="my-4 flex items-center gap-3">
+    <span className="h-px flex-1 bg-slate-200" />
+    <span className="text-xs text-slate-500">o</span>
+    <span className="h-px flex-1 bg-slate-200" />
+  </div>
+<form className="space-y-3" onSubmit={sendLink}>
           <label className="block text-sm font-bold">Correo autorizado
             <input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 px-3 text-left font-normal" />
           </label>
           <button className={primary} disabled={busy}>Enviar enlace de acceso</button>
         </form>
-        <a className="block rounded-xl border border-slate-300 px-4 py-3 text-center text-sm font-bold"
-          href={'/api/v1/auth/google/start?' + new URLSearchParams({ activator_product: product, activator_code: code })}>
-          Continuar con Google
-        </a>
       </>}
       {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
       {(error || (state === 'login' && params.has('error'))) && <p role="alert" className="text-sm text-red-700">{error || 'No se completó el inicio de sesión. Intenta de nuevo.'}</p>}
