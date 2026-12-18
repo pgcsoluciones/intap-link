@@ -1,3 +1,4 @@
+import { usePublicSectionAnchor } from '../shared/usePublicSectionAnchor'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useParams } from 'react-router-dom'
@@ -75,10 +76,10 @@ export default function PublicBankAccounts() {
       .then((response) => response.json()).then((json) => { if (!json?.ok) return; setEnabled(json.data?.enabled === true); setItems(Array.isArray(json.data?.items) ? json.data.items : []) }).catch(() => undefined)
   }, [slug, isPreview])
 
-  useEffect(() => {
-    if (!enabled || items.length === 0 || window.location.hash !== '#bancos') return
-    window.setTimeout(() => { document.getElementById('bancos')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, 160)
-  }, [enabled, items.length])
+  usePublicSectionAnchor(
+    'bancos',
+    enabled && items.length > 0 && Boolean(portalHost)
+  )
 
   async function writeClipboard(value: string) {
     try { await navigator.clipboard.writeText(value) } catch {

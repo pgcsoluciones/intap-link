@@ -1,3 +1,4 @@
+import { usePublicSectionAnchor } from '../shared/usePublicSectionAnchor'
 import { useEffect, useRef, type ReactNode } from 'react'
 
 export type ReviewSectionProps = {
@@ -18,15 +19,11 @@ export default function ReviewSection({action, brandMark, accent, onImpression, 
   const impression = useRef(false)
   const callback = useRef(onImpression)
   callback.current = onImpression
+  usePublicSectionAnchor(anchor, anchor === 'resenas')
   useEffect(() => {
     const node=section.current
     if(!node)return
-    const scroll=()=>{if(window.location.hash==='#'+anchor)(outer.current||node).scrollIntoView({block:'start'})}
-    const frame=requestAnimationFrame(scroll)
-    const timer=window.setTimeout(scroll,160)
-    window.addEventListener('hashchange',scroll)
-    const clean=()=>{cancelAnimationFrame(frame);window.clearTimeout(timer);window.removeEventListener('hashchange',scroll)}
-    if(typeof IntersectionObserver==='undefined')return clean
+    if(typeof IntersectionObserver==='undefined')return
     const observer=new IntersectionObserver(entries=>{
       if(entries.some(entry=>entry.isIntersecting&&entry.intersectionRatio>=0.5)&&!impression.current){
         impression.current=true
@@ -35,7 +32,7 @@ export default function ReviewSection({action, brandMark, accent, onImpression, 
       }
     },{threshold:0.5})
     observer.observe(node)
-    return()=>{observer.disconnect();clean()}
+    return()=>observer.disconnect()
   },[anchor])
   const card=<section id={sectionActions?undefined:anchor} ref={section} aria-labelledby={anchor+'-title'} style={{scrollMarginTop:96,margin:sectionActions?'12px auto 4px':'20px auto',width:'100%',maxWidth:680,boxSizing:'border-box',border:'1px solid #e2e8f0',borderRadius:16,overflow:'hidden',background:'#cfe5f2',color:'#0f172a',textAlign:'center'}}>
     <div aria-hidden="true" style={{height:7,background:'linear-gradient(to right,#4285f4 0 25%,#ea4335 25% 50%,#fbbc05 50% 75%,#34a853 75% 100%)'}}/>

@@ -1,3 +1,4 @@
+import { usePublicSectionAnchor } from '../shared/usePublicSectionAnchor'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 
@@ -19,10 +20,7 @@ export default function SponsoredBankAccounts({palette=DEFAULT_PALETTE}:{palette
 
   useEffect(()=>{let alive=true;fetch(`/api/v1/public/sponsored/${encodeURIComponent(username)}/bank-accounts`).then(r=>r.json()).then((j:any)=>{if(!alive||!j?.ok)return;setEnabled(Boolean(j.data?.enabled));setItems(Array.isArray(j.data?.items)?j.data.items:[])}).catch(()=>undefined);return()=>{alive=false}},[username])
 
-  useEffect(()=>{
-    if(!enabled||items.length===0||window.location.hash!=='#bancos')return
-    window.setTimeout(()=>document.getElementById('bancos')?.scrollIntoView({behavior:'smooth',block:'start'}),160)
-  },[enabled,items.length])
+  usePublicSectionAnchor('bancos', enabled && items.length > 0)
 
   async function writeClipboard(value:string){try{await navigator.clipboard.writeText(value)}catch{const t=document.createElement('textarea');t.value=value;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();document.execCommand('copy');t.remove()}}
   function markCopied(key:string){setCopiedAction(key);window.setTimeout(()=>setCopiedAction(current=>current===key?'':current),1500)}
