@@ -9,8 +9,8 @@
         "deploy:production": "wrangler deploy --config wrangler.toml"
     },
     "dependencies": {
-        "hono": "^4.0.0",
-        "resend": "^6.9.2"
+        "hono": "4.13.16",
+        "resend": "6.12.3"
     },
     "devDependencies": {
         "@cloudflare/workers-types": "^4.20240208.0",
