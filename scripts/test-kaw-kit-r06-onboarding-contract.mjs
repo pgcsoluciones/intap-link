@@ -52,7 +52,26 @@ assert.match(runner, /PAGES_BRANCH='r06-kaw-kit'/)
 assert.doesNotMatch(runner, /deploy:production/)
 
 // Intapcard direct scans must not bypass the historical selector restriction.
-assert.ok(scanClaim.indexOf("code: 'intap_existing_free_profile'") < scanClaim.indexOf('const statements: any[] = []', scanClaim.indexOf("code: 'intap_existing_free_profile'")))
+// Preserve the historical rejection and the authorized
+// multi-profile exception before preparing claim writes.
+const rejection = scanClaim.indexOf("code: 'intap_existing_free_profile'")
+const writeGuard = scanClaim.indexOf("const statements = commercialClaimGuard(c.env, 'kawlink', artifactId)", rejection)
+const multiProfile = scanClaim.indexOf('const multiProfileEnabled =')
+const resetProfile = scanClaim.indexOf('if (multiProfileEnabled) profile = null', multiProfile)
+
+assert.ok(rejection >= 0, 'Historical rejection must exist')
+assert.ok(writeGuard > rejection, 'Reject incompatible claims before preparing writes')
+assert.ok(multiProfile >= 0 && resetProfile > multiProfile && resetProfile < rejection,
+  'Authorized multi-profile selection must precede historical rejection')
+
+const multiProfilePolicy = scanClaim.slice(multiProfile, resetProfile)
+assert.match(multiProfilePolicy, /INTAPCARD_MULTI_PROFILE_ENABLED/)
+assert.ok(multiProfilePolicy.includes("=== '1'"))
+assert.ok(multiProfilePolicy.includes("=== 'intapcard@gmail.com'"))
+
+assert.match(scanClaim.slice(resetProfile, rejection),
+  /if\s*\(String\(\(identity as any\)\?\.email \|\| ''\)\.trim\(\)\.toLowerCase\(\) === 'intapcard@gmail.com' && profile\)/)
+
 assert.match(scanEntry, /apiPost\('\/me\/intapcard\/active-account', \{\s*kind: 'free', id: String\(result.data\?\.profile_id/)
 assert.ok(scanEntry.indexOf('sessionStorage.setItem(INTAP_ACTIVE_TAB_STORAGE, token)') < scanEntry.indexOf("const meAfterActivation"))
 console.log('Intapcard scan selection and overwrite guard contract PASS')
